@@ -156,7 +156,8 @@ export function useRoomLogic() {
                 if (
                     code === "ROOM_NOT_FOUND" ||
                     code === "ROOM_ALREADY_STARTED" ||
-                    code === "PLAYER_ALREADY_CONNECTED"
+                    code === "PLAYER_ALREADY_CONNECTED" ||
+                    code === "ROOM_NO_QUESTIONS"
                 ) {
                     setRedirect("/");
                 }
