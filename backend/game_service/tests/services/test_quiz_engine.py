@@ -1,9 +1,10 @@
 import asyncio
 import pytest
-from unittest.mock import create_autospec, AsyncMock, patch
+from unittest.mock import call, create_autospec, AsyncMock, patch
 from app.services.quiz_engine import QuizEngine
 from app.services.redis.redis_client import RedisClient
 from app.schemas.multiplayer import Question, RoomAnswer, RoomStatus
+from app.schemas.websocket_messages import ErrorMessage
 
 @pytest.fixture
 def mock_redis():
@@ -29,13 +30,34 @@ def engine(mock_redis, events_map):
     )
 
 @pytest.mark.asyncio
-async def test_lifecycle_aborts_if_no_questions_found(engine, mock_redis):
-    mock_redis.get_questions.return_value = None
+@pytest.mark.parametrize("questions", [None, []])
+async def test_lifecycle_sets_error_and_publishes_event_if_no_questions_found(
+        engine,
+        mock_redis,
+        questions,
+):
+    mock_redis.get_questions.return_value = questions
 
     await engine.run_lifecycle()
 
+    error_message = ErrorMessage(
+        code="ROOM_NO_QUESTIONS",
+        message="The room cannot start because it has no questions.",
+    )
     mock_redis.get_questions.assert_called_with("room_123")
-    mock_redis.publish_room_message.assert_not_called()
+    mock_redis.update_room_status.assert_awaited_once_with(
+        engine.room_id,
+        status=RoomStatus.ERROR,
+    )
+    mock_redis.publish_room_message.assert_awaited_once_with(
+        engine.room_id,
+        error_message.model_dump(),
+    )
+    assert mock_redis.mock_calls == [
+        call.get_questions(engine.room_id),
+        call.update_room_status(engine.room_id, status=RoomStatus.ERROR),
+        call.publish_room_message(engine.room_id, error_message.model_dump()),
+    ]
 
 @pytest.mark.asyncio
 async def test_complete_successful_lifecycle(

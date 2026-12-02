@@ -9,7 +9,8 @@ from app.schemas.websocket_messages import (
     QuestionMessage,
     AnswerResultMessage,
     LeaderboardEntry,
-    LeaderboardMessage
+    LeaderboardMessage,
+    ErrorMessage,
 )
 
 logger = get_logger(__name__)
@@ -32,6 +33,17 @@ class QuizEngine:
             questions = await self._redis.get_questions(self.room_id)
             if not questions:
                 logger.warning("No questions found for room", room_id=self.room_id)
+                await self._redis.update_room_status(
+                    self.room_id,
+                    status=RoomStatus.ERROR,
+                )
+                await self._redis.publish_room_message(
+                    self.room_id,
+                    ErrorMessage(
+                        code="ROOM_NO_QUESTIONS",
+                        message="The room cannot start because it has no questions.",
+                    ).model_dump(),
+                )
                 return
 
             for idx, question in enumerate(questions):
