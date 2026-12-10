@@ -1,5 +1,8 @@
+import { Play, SearchX } from "lucide-react";
 import { Quiz } from "../../types/quiz";
-import "../../styles/home/QuizList.css";
+import { Button } from "../ui/Button";
+import { EmptyState, ErrorAlert } from "../ui/Feedback";
+import { QuizCard, QuizGridSkeleton } from "../ui/QuizCard";
 
 interface QuizListProps {
     quizzes: Quiz[];
@@ -9,30 +12,35 @@ interface QuizListProps {
 }
 
 export function QuizList({ quizzes, loading, error, onPlay }: QuizListProps) {
+    if (loading) return <QuizGridSkeleton />;
+    if (error) return <ErrorAlert>{error}</ErrorAlert>;
+
+    if (quizzes.length === 0) {
+        return (
+            <EmptyState
+                icon={<SearchX size={26} />}
+                title="No quizzes yet"
+                description="Be the first one: create a quiz and it will show up here for everyone to play."
+            />
+        );
+    }
+
     return (
-        <div className="mq-list-wrapper">
-            <h2 className="mq-section-title">Explore Quizzes</h2>
-
-            {loading && <div className="mq-loader">Loading...</div>}
-            {error && <div className="mq-error-msg">{error}</div>}
-            
-            {!loading && !error && quizzes.length === 0 && (
-                <div className="mq-empty-state">No quizzes available at the moment.</div>
-            )}
-
-            <div className="mq-grid-quizzes">
-                {quizzes.map((quiz) => (
-                    <div key={quiz.quizId} className="mq-quiz-card">
-                        <div className="mq-quiz-info">
-                            <h3>{quiz.title}</h3>
-                            <p></p>
-                        </div>
-                        <button className="mq-btn-play" onClick={() => onPlay(quiz.quizId)}>
-                            Play
-                        </button>
-                    </div>
-                ))}
-            </div>
+        <div className="quiz-grid">
+            {quizzes.map((quiz, i) => (
+                <QuizCard
+                    key={quiz.quizId}
+                    id={quiz.quizId}
+                    title={quiz.title}
+                    index={i}
+                    meta={<span className="badge">Solo</span>}
+                    actions={
+                        <Button size="sm" onClick={() => onPlay(quiz.quizId)}>
+                            <Play size={14} fill="currentColor" /> Play
+                        </Button>
+                    }
+                />
+            ))}
         </div>
     );
 }

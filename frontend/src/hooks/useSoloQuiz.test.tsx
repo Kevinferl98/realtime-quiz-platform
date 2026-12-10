@@ -99,7 +99,7 @@ describe("useSoloQuiz", () => {
         expect(hook.result.current.state.showResult).toBe(false);
     });
 
-    it("reports the final score and goes home after the last question", async () => {
+    it("finishes with the final score after the last question", async () => {
         const hook = await renderSoloQuiz();
         await answer(hook, "4");
         act(() => hook.result.current.actions.next());
@@ -107,7 +107,22 @@ describe("useSoloQuiz", () => {
 
         act(() => hook.result.current.actions.next());
 
-        expect(window.alert).toHaveBeenCalledWith("Quiz finished! Score: 2/2");
-        expect(navigate).toHaveBeenCalledWith("/");
+        expect(hook.result.current.state.finished).toBe(true);
+        expect(hook.result.current.state.score).toBe(2);
+        expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it("restarts from the first question with a clean score", async () => {
+        const hook = await renderSoloQuiz();
+        await answer(hook, "4");
+        act(() => hook.result.current.actions.next());
+        await answer(hook, "6");
+        act(() => hook.result.current.actions.next());
+
+        act(() => hook.result.current.actions.restart());
+
+        expect(hook.result.current.state.finished).toBe(false);
+        expect(hook.result.current.state.score).toBe(0);
+        expect(hook.result.current.state.currentQuestion?.id).toBe("q1");
     });
 });

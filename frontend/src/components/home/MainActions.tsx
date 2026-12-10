@@ -1,5 +1,5 @@
-import "../../styles/home/MainActions.css";
-import { Plus, Sparkles, Home, User } from "lucide-react"
+import { ReactNode } from "react";
+import { ArrowUpRight, FolderOpen, MonitorPlay, PenLine, Sparkles } from "lucide-react";
 
 interface MainActionsProps {
     authenticated: boolean;
@@ -9,29 +9,59 @@ interface MainActionsProps {
     onGenerateAI: () => void;
 }
 
+interface ActionProps {
+    tone: "violet" | "pink" | "blue" | "green";
+    icon: ReactNode;
+    title: string;
+    description: string;
+    onClick: () => void;
+}
+
+function ActionCard({ tone, icon, title, description, onClick }: ActionProps) {
+    return (
+        <button type="button" className={`action-card action-card--${tone}`} onClick={onClick}>
+            <span className="action-card__icon">{icon}</span>
+            <span className="action-card__text">
+                <span className="action-card__title">{title}</span>
+                <span className="action-card__desc">{description}</span>
+            </span>
+            <ArrowUpRight className="action-card__arrow" size={18} />
+        </button>
+    );
+}
+
 export function MainActions({ authenticated, onCreateQuiz, onCreateRoom, onMyQuizzes, onGenerateAI }: MainActionsProps) {
     return (
-        <div className="mq-actions-grid">
-            <button className="mq-action-card create" onClick={onCreateQuiz}>
-                <span className="mq-icon"><Plus size={32} strokeWidth={2.5} /></span>
-                <span>Create Quiz</span>
-            </button>
-
-            <button className="mq-action-card ai-generate" onClick={onGenerateAI}>
-                <span className="mq-icon"><Sparkles size={32} strokeWidth={2} /></span>
-                <span>AI Generate</span>
-            </button>
-            
-            <button className="mq-action-card room" onClick={onCreateRoom}>
-                <span className="mq-icon"><Home size={32} strokeWidth={2} /></span>
-                <span>Create Room</span>
-            </button>
-
+        <div className="actions-grid">
+            <ActionCard
+                tone="violet"
+                icon={<PenLine size={22} />}
+                title="Create a quiz"
+                description="Write your own questions"
+                onClick={onCreateQuiz}
+            />
+            <ActionCard
+                tone="pink"
+                icon={<Sparkles size={22} />}
+                title="Generate with AI"
+                description="A full quiz in seconds"
+                onClick={onGenerateAI}
+            />
+            <ActionCard
+                tone="blue"
+                icon={<MonitorPlay size={22} />}
+                title="Host a live game"
+                description="Play together in real time"
+                onClick={onCreateRoom}
+            />
             {authenticated && (
-                <button className="mq-action-card profile" onClick={onMyQuizzes}>
-                    <span className="mq-icon"><User size={32} strokeWidth={2} /></span>
-                    <span>My Quizzes</span>
-                </button>
+                <ActionCard
+                    tone="green"
+                    icon={<FolderOpen size={22} />}
+                    title="My quizzes"
+                    description="Manage your creations"
+                    onClick={onMyQuizzes}
+                />
             )}
         </div>
     );
