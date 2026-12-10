@@ -1,6 +1,6 @@
 import { useEffect, useContext } from "react";
 import { useNavigate } from "react-router-dom";
-import { AuthContext } from "../auth/AuthProvider";
+import { AuthContext } from "../auth/AuthContext";
 import { useMyQuizzeList, useDeleteQuiz } from "./queries/useQuizQueries";
 
 export function useMyQuizzes() {
@@ -32,7 +32,7 @@ export function useMyQuizzes() {
                 return;
 
             deleteQuizMutation.mutate(quizId, {
-                onError: (err: any) => {
+                onError: (err: Error) => {
                     alert(err.message || "Failed to delete quiz");
                 }
             });

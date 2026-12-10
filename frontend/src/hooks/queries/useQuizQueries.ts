@@ -27,7 +27,7 @@ export function useCreateQuizMutation() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: queryKeys.quizzes.all });
         },
-        onError: (error: any) => {
+        onError: (error: Error) => {
             alert("Error creating quiz: " + (error.message || "Unknown error"));
         }
     });
@@ -54,7 +54,7 @@ export function useGetQuiz(quizId?: string) {
 export function useCheckAnswer() {
     return useMutation({
         mutationFn: ({ quizId, request }: { quizId: string, request: CheckAnswerRequest }) => quizService.checkAnswer(quizId, request),
-        onError: (error: any) => {
+        onError: (error: Error) => {
             alert(error.message || "Error checking answer");
         }
     });

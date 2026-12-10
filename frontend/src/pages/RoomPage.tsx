@@ -45,7 +45,7 @@ export default function RoomPage() {
                 );
 
             case "QUESTION":
-                return (
+                return question && (
                     <QuestionBox
                         question={question}
                         timer={timer}

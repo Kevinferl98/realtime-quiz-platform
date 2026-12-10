@@ -1,6 +1,12 @@
 import "../../styles/pagination/Pagination.css";
 
-export function Pagination({ page, pages, onChange }: any) {
+interface PaginationProps {
+    page: number;
+    pages: number;
+    onChange: (page: number) => void;
+}
+
+export function Pagination({ page, pages, onChange }: PaginationProps) {
     return (
         <div className="mq-pagination">
             {Array.from({ length: pages }, (_, i) => i + 1).map((p) => (

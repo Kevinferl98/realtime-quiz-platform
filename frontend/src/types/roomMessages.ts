@@ -48,6 +48,7 @@ export interface RoomCancelledMessage {
 export interface QuestionMessage {
     type: "question";
     question: Question;
+    index: number;
 }
 
 export interface TimerMessage {

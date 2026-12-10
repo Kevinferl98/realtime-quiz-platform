@@ -11,6 +11,10 @@ export function useCreateQuiz() {
 
     const createQuizMutation = useCreateQuizMutation();
 
+    const updateQuestion = (index: number, update: (question: QuizFormQuestion) => QuizFormQuestion) => {
+        setQuestions((prev) => prev.map((q, i) => (i === index ? update(q) : q)));
+    };
+
     const actions = {
         setTitle,
 
@@ -22,27 +26,18 @@ export function useCreateQuiz() {
         },
 
         updateQuestionText: (index: number, value: string) => {
-            setQuestions((prev) => {
-                const updated = [...prev];
-                updated[index].text = value;
-                return updated;
-            });
+            updateQuestion(index, (q) => ({ ...q, text: value }));
         },
 
         updateOption: (qIndex: number, optIndex: number, value: string) => {
-            setQuestions((prev) => {
-                const updated = [...prev];
-                updated[qIndex].options[optIndex] = value;
-                return updated;
-            });
+            updateQuestion(qIndex, (q) => ({
+                ...q,
+                options: q.options.map((opt, i) => (i === optIndex ? value : opt))
+            }));
         },
 
         setCorrectOption: (qIndex: number, idx: number) => {
-            setQuestions((prev) => {
-                const updated = [...prev];
-                updated[qIndex].correctIndex = idx;
-                return updated;
-            });
+            updateQuestion(qIndex, (q) => ({ ...q, correctIndex: idx }));
         },
 
         goHome: () => navigate("/"),

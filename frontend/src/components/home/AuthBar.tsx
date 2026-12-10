@@ -1,6 +1,13 @@
 import "../../styles/home/AuthBar.css"
 
-export function AuthBar({ authenticated, username, onLogin, onLogout }: any) {
+interface AuthBarProps {
+    authenticated: boolean;
+    username?: string;
+    onLogin: () => void;
+    onLogout: () => void;
+}
+
+export function AuthBar({ authenticated, username, onLogin, onLogout }: AuthBarProps) {
     return (
         <div className="mq-auth-bar">
             {!authenticated ? (

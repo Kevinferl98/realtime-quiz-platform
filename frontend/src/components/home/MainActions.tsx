@@ -1,7 +1,15 @@
 import "../../styles/home/MainActions.css";
 import { Plus, Sparkles, Home, User } from "lucide-react"
 
-export function MainActions({ authenticated, onCreateQuiz, onCreateRoom, onMyQuizzes, onGenerateAI }: any) {
+interface MainActionsProps {
+    authenticated: boolean;
+    onCreateQuiz: () => void;
+    onCreateRoom: () => void;
+    onMyQuizzes: () => void;
+    onGenerateAI: () => void;
+}
+
+export function MainActions({ authenticated, onCreateQuiz, onCreateRoom, onMyQuizzes, onGenerateAI }: MainActionsProps) {
     return (
         <div className="mq-actions-grid">
             <button className="mq-action-card create" onClick={onCreateQuiz}>

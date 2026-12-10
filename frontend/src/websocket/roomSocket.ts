@@ -18,7 +18,7 @@ interface RoomSocketHandlers {
 export class RoomSocket {
     private client: WebSocketClient;
 
-    constructor(private readonly roomId: string, private readonly ticket?: string) {
+    constructor(roomId: string, ticket?: string) {
         const ticketQuery = ticket ? `?ticket=${encodeURIComponent(ticket)}` : "";
         const url = `${CONFIG.WS_BASE}/rooms/${encodeURIComponent(roomId)}${ticketQuery}`;
         this.client = new WebSocketClient(url);

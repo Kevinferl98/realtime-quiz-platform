@@ -21,12 +21,15 @@ python -m pytest tests/services/test_quiz_engine.py::test_name
 ```
 pytest is configured in each `pyproject.toml` with `asyncio_mode = "auto"` and `--cov-fail-under=80`, so running a single test file will report a coverage failure; add `--no-cov` when running a subset.
 
-Frontend (`frontend/`, React 19 + Vite + TypeScript, no test suite):
+Frontend (`frontend/`, React 19 + Vite + TypeScript):
 ```bash
-npm install && npm run dev    # also: npm run build, npm run lint
+npm install && npm run dev
+npm run lint && npm run typecheck && npm test   # what CI runs, plus npm run build
+npx vitest run src/hooks/useRoomLogic.test.tsx  # single file; npm run coverage for a report
 ```
+Tests use Vitest + Testing Library on jsdom and sit next to the code (`*.test.ts(x)`). `src/test/setup.ts` mocks `auth/keycloak` and stubs `WebSocket` with `src/test/FakeWebSocket.ts`, which tests drive from the server side (`open()`, `receive()`, `serverClose()`) and inspect via `sent`. Hook tests render with `createWrapper` from `src/test/providers.tsx` and mock `services/*` and `useNavigate`.
 
-CI (`.github/workflows/`): per-service workflows triggered by path filters all call the reusable `python-service-ci.yml` (ruff lint, then pytest). There is no frontend CI.
+CI (`.github/workflows/`): per-service workflows triggered by path filters all call the reusable `python-service-ci.yml` (ruff lint, then pytest). `frontend-ci.yml` runs lint, type check, tests and build.
 
 ## Commit messages
 

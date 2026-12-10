@@ -1,7 +1,8 @@
+import { Question } from "../../types/room";
 import "../../styles/room/QuestionBox.css";
 
 interface QuestionBoxProps {
-    question: any;
+    question: Question;
     timer: number;
     totalTime: number;
     selectedAnswer: string | null;
@@ -36,7 +37,7 @@ export function QuestionBox({
             </div>
 
             <div className="mq-options-grid-live">
-                {question.options.map((opt: string, i: number) => {
+                {question.options.map((opt, i) => {
                     let stateClass = "";
                     if (selectedAnswer === opt) stateClass = " is-selected";
                     if (correctAnswer) {

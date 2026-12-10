@@ -1,6 +1,12 @@
 import "../../styles/home/JoinRoom.css";
 
-export function JoinRoom({ roomCode, onChange, onJoin }: any) {
+interface JoinRoomProps {
+    roomCode: string;
+    onChange: (value: string) => void;
+    onJoin: () => void;
+}
+
+export function JoinRoom({ roomCode, onChange, onJoin }: JoinRoomProps) {
     return (
         <div className="mq-join-card">
             <div className="mq-input-group">
