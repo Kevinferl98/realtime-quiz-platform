@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { GenerateQuizResponse } from "../types/ai";
+import { GenerateQuizQuestionResponse, GenerateQuizResponse } from "../types/ai";
 import { useGenerateAIQuiz } from "./queries/useAIQueries";
 import { useCreateQuizMutation } from "./queries/useQuizQueries";
 
@@ -17,6 +17,16 @@ export function useGenerateAI() {
 
     const generateMutation = useGenerateAIQuiz();
     const createQuizMutation = useCreateQuizMutation();
+
+    const updatePreviewQuestion = (
+        index: number,
+        update: (question: GenerateQuizQuestionResponse) => GenerateQuizQuestionResponse
+    ) => {
+        setPreviewQuiz((prev) => prev && {
+            ...prev,
+            questions: prev.questions.map((q, i) => (i === index ? update(q) : q))
+        });
+    };
 
     const actions = {
         setTopic,
@@ -48,34 +58,26 @@ export function useGenerateAI() {
         },
 
         updateTitle: (value: string) => {
-            if (!previewQuiz) return;
-            setPreviewQuiz({ ...previewQuiz, title: value });
+            setPreviewQuiz((prev) => prev && { ...prev, title: value });
         },
 
         updateDescription: (value: string) => {
-            if (!previewQuiz) return;
-            setPreviewQuiz({ ...previewQuiz, description: value });
+            setPreviewQuiz((prev) => prev && { ...prev, description: value });
         },
 
         updateQuestionText: (index: number, value: string) => {
-            if (!previewQuiz) return;
-            const updatedQuestions = [...previewQuiz.questions];
-            updatedQuestions[index].question_text = value;
-            setPreviewQuiz({ ...previewQuiz, questions: updatedQuestions });
+            updatePreviewQuestion(index, (q) => ({ ...q, question_text: value }));
         },
 
         updateOption: (qIndex: number, optIndex: number, value: string) => {
-            if (!previewQuiz) return;
-            const updatedQuestions = [...previewQuiz.questions];
-            updatedQuestions[qIndex].options[optIndex] = value;
-            setPreviewQuiz({ ...previewQuiz, questions: updatedQuestions });
+            updatePreviewQuestion(qIndex, (q) => ({
+                ...q,
+                options: q.options.map((opt, i) => (i === optIndex ? value : opt))
+            }));
         },
 
         setCorrectOption: (qIndex: number, idx: number) => {
-            if (!previewQuiz) return;
-            const updatedQuestions = [...previewQuiz.questions];
-            updatedQuestions[qIndex].correct_answer_index = idx;
-            setPreviewQuiz({ ...previewQuiz, questions: updatedQuestions });
+            updatePreviewQuestion(qIndex, (q) => ({ ...q, correct_answer_index: idx }));
         },
 
         cancelPreview: () => {

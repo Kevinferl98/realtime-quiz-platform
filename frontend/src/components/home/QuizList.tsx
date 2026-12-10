@@ -1,6 +1,14 @@
+import { Quiz } from "../../types/quiz";
 import "../../styles/home/QuizList.css";
 
-export function QuizList({ quizzes, loading, error, onPlay }: any) {
+interface QuizListProps {
+    quizzes: Quiz[];
+    loading: boolean;
+    error: string | null;
+    onPlay: (quizId: string) => void;
+}
+
+export function QuizList({ quizzes, loading, error, onPlay }: QuizListProps) {
     return (
         <div className="mq-list-wrapper">
             <h2 className="mq-section-title">Explore Quizzes</h2>
@@ -13,7 +21,7 @@ export function QuizList({ quizzes, loading, error, onPlay }: any) {
             )}
 
             <div className="mq-grid-quizzes">
-                {quizzes.map((quiz: any) => (
+                {quizzes.map((quiz) => (
                     <div key={quiz.quizId} className="mq-quiz-card">
                         <div className="mq-quiz-info">
                             <h3>{quiz.title}</h3>

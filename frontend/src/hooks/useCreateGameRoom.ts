@@ -1,6 +1,6 @@
 import { useState, useEffect, useContext } from "react";
 import { useNavigate } from "react-router-dom";
-import { AuthContext } from "../auth/AuthProvider";
+import { AuthContext } from "../auth/AuthContext";
 import { usePublicQuizzes } from "./queries/useQuizQueries";
 import { useCreateRoom } from "./queries/useGameQueries";
 

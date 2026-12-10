@@ -4,7 +4,7 @@ import { gameService } from "../../services/gameService";
 export function useCreateRoom() {
     return useMutation({
         mutationFn: (quizId: string) => gameService.createRoom(quizId),
-        onError: (error: any) => {
+        onError: (error: Error) => {
             alert(error.message || "Error creating room");
         },
     });

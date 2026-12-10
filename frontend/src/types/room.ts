@@ -10,7 +10,8 @@ export type RoomViewState =
     | "FINISHED";
 
 export interface Question {
-    text: string;
+    id: string;
+    question_text: string;
     options: string[];
     duration?: number;
 }
@@ -23,7 +24,7 @@ export interface LeaderboardEntry {
 /* API Responses */
 
 export interface CreateRoomResponse {
-    room_id: number;
+    room_id: string;
 }
 
 export interface WSTicketResponse {

@@ -1,15 +1,6 @@
-import { createContext, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import keycloak from "./keycloak";
-
-interface AuthContextType {
-    keycloak: typeof keycloak;
-    authenticated: boolean;
-}
-
-export const AuthContext = createContext<AuthContextType>({
-    keycloak,
-    authenticated: false
-})
+import { AuthContext } from "./AuthContext";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
     const [authenticated, setAuthenticated] = useState(false);

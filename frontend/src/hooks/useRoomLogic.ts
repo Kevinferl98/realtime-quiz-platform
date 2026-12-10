@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useContext, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
-import { AuthContext } from "../auth/AuthProvider";
+import { AuthContext } from "../auth/AuthContext";
 import { RoomSocket } from "../websocket/roomSocket";
 import { Role, Question, LeaderboardEntry, RoomViewState } from "../types/room";
 import { useGetWSTicketMutation } from "./queries/useGameQueries";
@@ -170,7 +170,7 @@ export function useRoomLogic() {
                 alert(error.message);
             }
         });
-    }, [room_id, authenticated, authenticatedUsername, getWSTicket]);
+    }, [room_id, authenticated, authenticatedUsername, getWSTicket, disconnect]);
 
     // Timer countdown
     useEffect(() => {
