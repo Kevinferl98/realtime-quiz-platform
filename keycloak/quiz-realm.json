@@ -13,6 +13,7 @@
   "clients": [
     {
       "clientId": "quiz-frontend",
+      "baseUrl": "http://localhost/",
       "name": "Quiz Frontend SPA",
       "enabled": true,
       "publicClient": true,
