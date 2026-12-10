@@ -1,9 +1,12 @@
+import { Home } from "lucide-react";
 import { useRoomLogic } from "../hooks/useRoomLogic";
-import { TopBar } from "../components/room/TopBar";
+import { PlayHeader } from "../components/play/PlayHeader";
+import { EnterName } from "../components/room/EnterName";
 import { WaitingRoom } from "../components/room/WaitingRoom";
-import { QuestionBox } from "../components/room/QuestionBoxProps";
+import { QuestionBox } from "../components/room/QuestionBox";
 import { LeaderboardView } from "../components/room/LeaderboardView";
-import "../styles/room/RoomPage.css";
+import { Confetti } from "../components/room/Confetti";
+import { Button } from "../components/ui/Button";
 
 export default function RoomPage() {
     const { state, actions } = useRoomLogic();
@@ -17,27 +20,18 @@ export default function RoomPage() {
         switch (viewState) {
             case "ENTER_NAME":
                 return (
-                    <div className="mq-join-container">
-                        <div className="mq-join-card-static">
-                            <h2 className="mq-section-title-center">Join the Challenge</h2>
-                            <p className="mq-text-muted-center">Enter your nickname to enter the room</p>
-                            <input
-                                className="mq-input-join"
-                                type="text"
-                                placeholder="Your Awesome Nickname"
-                                value={nameInput}
-                                onChange={(e) => actions.setNameInput(e.target.value)}
-                            />
-                            <button className="mq-btn-primary-full" onClick={actions.handleSubmitName}>
-                                Join Room
-                            </button>
-                        </div>
-                    </div>
+                    <EnterName
+                        roomId={room_id}
+                        name={nameInput}
+                        onChange={actions.setNameInput}
+                        onSubmit={actions.handleSubmitName}
+                    />
                 );
 
             case "WAITING":
                 return (
                     <WaitingRoom
+                        roomId={room_id}
                         players={players}
                         role={role}
                         onStart={actions.handleStart}
@@ -57,25 +51,19 @@ export default function RoomPage() {
                 );
 
             case "LEADERBOARD":
-                return (
-                    <LeaderboardView
-                        leaderboard={leaderboard}
-                        isFinal={false}
-                    />
-                );
+                return <LeaderboardView leaderboard={leaderboard} isFinal={false} />;
 
             case "FINISHED":
                 return (
-                    <div className="mq-finished-container">
-                        <LeaderboardView
-                            leaderboard={leaderboard}
-                            isFinal={true}
-                        />
-                        <div className="mq-end-actions">
-                             <h2 className="mq-game-ended-text">The Game has Finished!</h2>
-                             <button className="mq-btn-outline-full" onClick={actions.disconnectAndGoHome}>Return to Dashboard</button>
+                    <>
+                        <Confetti />
+                        <LeaderboardView leaderboard={leaderboard} isFinal={true} />
+                        <div className="room-finish-actions">
+                            <Button variant="gradient" size="lg" onClick={actions.disconnectAndGoHome}>
+                                <Home size={18} /> Back to home
+                            </Button>
                         </div>
-                    </div>
+                    </>
                 );
 
             default:
@@ -84,11 +72,22 @@ export default function RoomPage() {
     };
 
     return (
-        <div className="mq-room-layout">
-            <TopBar roomId={room_id} onBack={actions.disconnectAndGoHome} />
-            <main className="mq-room-main-content">
+        <div className="room">
+            <PlayHeader
+                title={<span className="play-header__brand">Live game</span>}
+                onExit={actions.disconnectAndGoHome}
+                exitLabel="Leave game"
+                right={
+                    room_id && (
+                        <span className="room-pill room-pill--code">
+                            <span>Room</span> <strong>{room_id}</strong>
+                        </span>
+                    )
+                }
+            />
+            <main className="room__main">
                 {renderContent()}
             </main>
         </div>
-    )
+    );
 }

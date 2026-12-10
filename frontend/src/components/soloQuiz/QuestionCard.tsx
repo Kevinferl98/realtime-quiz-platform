@@ -1,4 +1,4 @@
-import "../../styles/soloQuiz/QuestionCard.css";
+import { AnswerButton, AnswerState } from "../play/AnswerButton";
 
 interface Question {
   question_text: string;
@@ -15,54 +15,31 @@ interface Props {
   onSelect: (option: string) => void;
 }
 
-export function QuestionCard({
-  question,
-  index,
-  total,
-  selectedOption,
-  showResult,
-  isCorrect,
-  onSelect,
-}: Props) {
+function answerState(option: string, selected: string | null, showResult: boolean, isCorrect: boolean | null): AnswerState {
+  if (showResult) {
+    if (option !== selected) return "dimmed";
+    return isCorrect ? "correct" : "wrong";
+  }
+  return option === selected ? "selected" : "idle";
+}
+
+export function QuestionCard({ question, index, total, selectedOption, showResult, isCorrect, onSelect }: Props) {
   return (
-    <div className="mq-question-container">
-      <div className="mq-question-progress">
-        <span className="mq-progress-text">Question {index + 1} of {total}</span>
-        <div className="mq-progress-bar">
-          <div 
-            className="mq-progress-fill" 
-            style={{ width: `${((index + 1) / total) * 100}%` }}
-          ></div>
-        </div>
-      </div>
+    <div className="question" key={index}>
+      <span className="question__counter">Question {index + 1} of {total}</span>
+      <h2 className="question__text">{question.question_text}</h2>
 
-      <h2 className="mq-question-display">
-        {question.question_text}
-      </h2>
-
-      <div className="mq-options-layout">
-        {question.options.map((option, idx) => {
-          let stateClass = "";
-          if (showResult && option === selectedOption) {
-            stateClass = isCorrect ? " is-correct" : " is-wrong";
-          } else if (showResult && option !== selectedOption) {
-            stateClass = " is-dimmed";
-          } else if (option === selectedOption) {
-            stateClass = " is-selected";
-          }
-
-          return (
-            <button
-              key={idx}
-              className={`mq-option-btn${stateClass}`}
-              onClick={() => onSelect(option)}
-              disabled={showResult}
-            >
-              <span className="mq-option-letter">{String.fromCharCode(65 + idx)}</span>
-              {option}
-            </button>
-          );
-        })}
+      <div className="answers">
+        {question.options.map((option, idx) => (
+          <AnswerButton
+            key={idx}
+            index={idx}
+            label={option}
+            state={answerState(option, selectedOption, showResult, isCorrect)}
+            disabled={showResult}
+            onClick={() => onSelect(option)}
+          />
+        ))}
       </div>
     </div>
   );

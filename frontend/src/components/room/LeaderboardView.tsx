@@ -1,74 +1,57 @@
-import "../../styles/room/Leaderboard.css";
 import { Crown } from "lucide-react";
-
-interface LeaderboardEntry {
-    name: string;
-    score: number;
-}
+import { LeaderboardEntry } from "../../types/room";
+import { Avatar } from "../ui/Avatar";
 
 interface LeaderboardViewProps {
     leaderboard: LeaderboardEntry[];
     isFinal: boolean;
 }
 
+const PODIUM_ORDER = [1, 0, 2]; // 2nd, 1st, 3rd
+
 export function LeaderboardView({ leaderboard, isFinal }: LeaderboardViewProps) {
     if (leaderboard.length === 0) return null;
 
     return (
-        <div className="mq-leaderboard-container">
-            <h2 className="mq-leaderboard-header">
-                {isFinal ? "Final Results" : "Leaderboard"}
-            </h2>
-
-            <div className="mq-podium-section">
-                {/* 2nd Place */}
-                {leaderboard[1] && (
-                    <div className="mq-podium-spot second">
-                        <div className="mq-podium-avatar">{leaderboard[1].name.charAt(0)}</div>
-                        <div className="mq-podium-name">{leaderboard[1].name}</div>
-                        <div className="mq-podium-pillar">
-                            <span className="mq-podium-score">{leaderboard[1].score}</span>
-                            <span className="mq-rank-number">2</span>
-                        </div>
-                    </div>
-                )}
-
-                {/* 1st Place */}
-                {leaderboard[0] && (
-                    <div className="mq-podium-spot first">
-                        <div className="mq-podium-avatar">
-                            <Crown size={28} className="mq-crown-icon" />
-                        </div>
-                        <div className="mq-podium-name">{leaderboard[0].name}</div>
-                        <div className="mq-podium-pillar">
-                            <span className="mq-podium-score">{leaderboard[0].score}</span>
-                            <span className="mq-rank-number">1</span>
-                        </div>
-                    </div>
-                )}
-
-                {/* 3rd Place */}
-                {leaderboard[2] && (
-                    <div className="mq-podium-spot third">
-                        <div className="mq-podium-avatar">{leaderboard[2].name.charAt(0)}</div>
-                        <div className="mq-podium-name">{leaderboard[2].name}</div>
-                        <div className="mq-podium-pillar">
-                            <span className="mq-podium-score">{leaderboard[2].score}</span>
-                            <span className="mq-rank-number">3</span>
-                        </div>
-                    </div>
-                )}
+        <div className="leaderboard">
+            <div className="leaderboard__head">
+                <span className="room-pill">{isFinal ? "Game over" : "After this round"}</span>
+                <h1>{isFinal ? "Final results" : "Leaderboard"}</h1>
+                {!isFinal && <p className="room-hint">Next question coming up…</p>}
             </div>
 
-            <div className="mq-leaderboard-list">
-                {leaderboard.slice(3).map((entry, i) => (
-                    <div key={i} className="mq-leaderboard-row">
-                        <span className="mq-row-rank">#{i + 4}</span>
-                        <span className="mq-row-name">{entry.name}</span>
-                        <span className="mq-row-score">{entry.score} pts</span>
-                    </div>
-                ))}
-            </div>
+            <ol className="podium">
+                {PODIUM_ORDER.map((rank) => {
+                    const entry = leaderboard[rank];
+                    if (!entry) return null;
+                    return (
+                        <li key={rank} className={`podium__spot podium__spot--${rank + 1}`}>
+                            <div className="podium__avatar">
+                                {rank === 0 && <Crown className="podium__crown" size={28} fill="currentColor" />}
+                                <Avatar name={entry.name} size={rank === 0 ? 72 : 58} />
+                            </div>
+                            <span className="podium__name" title={entry.name}>{entry.name}</span>
+                            <span className="podium__score">{entry.score.toLocaleString()} pts</span>
+                            <div className="podium__pillar">
+                                <span>{rank + 1}</span>
+                            </div>
+                        </li>
+                    );
+                })}
+            </ol>
+
+            {leaderboard.length > 3 && (
+                <ol className="ranking" start={4}>
+                    {leaderboard.slice(3).map((entry, i) => (
+                        <li key={`${entry.name}-${i}`} className="ranking__row" style={{ animationDelay: `${300 + i * 50}ms` }}>
+                            <span className="ranking__pos">{i + 4}</span>
+                            <Avatar name={entry.name} size={32} />
+                            <span className="ranking__name">{entry.name}</span>
+                            <span className="ranking__score">{entry.score.toLocaleString()} pts</span>
+                        </li>
+                    ))}
+                </ol>
+            )}
         </div>
     );
 }

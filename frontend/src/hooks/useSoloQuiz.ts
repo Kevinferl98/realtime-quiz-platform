@@ -15,6 +15,7 @@ export function useSoloQuiz() {
     const [showResult, setShowResult] = useState(false);
     const [isCorrect, setIsCorrect] = useState<boolean | null>(null);
     const [score, setScore] = useState(0);
+    const [finished, setFinished] = useState(false);
 
     const currentQuestion = data?.questions[currentIndex] || null;
 
@@ -57,11 +58,17 @@ export function useSoloQuiz() {
             if (currentIndex < data.questions.length - 1) {
                 setCurrentIndex((prev) => prev + 1);
             } else {
-                alert(
-                    `Quiz finished! Score: ${score}/${data.questions.length}`
-                );
-                navigate("/");
+                setFinished(true);
             }
+        },
+
+        restart: () => {
+            setCurrentIndex(0);
+            setSelectedOption(null);
+            setShowResult(false);
+            setIsCorrect(null);
+            setScore(0);
+            setFinished(false);
         }
     };
 
@@ -75,7 +82,8 @@ export function useSoloQuiz() {
             selectedOption,
             showResult,
             isCorrect,
-            score
+            score,
+            finished
         },
         actions
     };

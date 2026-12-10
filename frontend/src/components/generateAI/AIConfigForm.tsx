@@ -1,5 +1,6 @@
+import { CSSProperties, FormEvent } from "react";
 import { Sparkles } from "lucide-react";
-import "../../styles/generateAI/AIConfigForm.css";
+import { Button } from "../ui/Button";
 
 interface Props {
     topic: string;
@@ -14,6 +15,23 @@ interface Props {
     onCancel: () => void;
 }
 
+const SUGGESTIONS = [
+    "History of space exploration",
+    "Italian cuisine",
+    "90s pop music",
+    "World capitals",
+    "Basics of machine learning",
+    "Greek mythology",
+];
+
+const DIFFICULTIES = [
+    { value: "easy", label: "Easy" },
+    { value: "medium", label: "Medium" },
+    { value: "hard", label: "Hard" },
+];
+
+const LANGUAGES = ["English", "Spanish", "French", "German", "Italian", "Portuguese", "Chinese", "Japanese"];
+
 export function AIConfigForm({
     topic,
     numQuestions,
@@ -26,71 +44,94 @@ export function AIConfigForm({
     onSubmit,
     onCancel
 }: Props) {
+    const handleSubmit = (e: FormEvent) => {
+        e.preventDefault();
+        onSubmit();
+    };
+
     return (
-        <div className="mq-form-container">
-            <section className="mq-form-section">
-                <label className="mq-label">Topic or Context</label>
+        <form className="card card--padded ai-form animate-in" onSubmit={handleSubmit}>
+            <div className="field">
+                <label className="field__label" htmlFor="ai-topic">What should the quiz be about?</label>
                 <textarea
-                    className="mq-textarea-topic"
-                    placeholder="E.g., History of Space Exploration..."
+                    id="ai-topic"
+                    className="textarea"
+                    placeholder="Describe a topic, paste some notes, or be as specific as you like…"
                     value={topic}
                     onChange={(e) => onTopicChange(e.target.value)}
-                    rows={3}
+                    onKeyDown={(e) => {
+                        if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) onSubmit();
+                    }}
+                    rows={4}
+                    autoFocus
                 />
-            </section>
+                <div className="chips" aria-label="Topic suggestions">
+                    {SUGGESTIONS.map((s) => (
+                        <button type="button" key={s} className="chip" onClick={() => onTopicChange(s)}>
+                            {s}
+                        </button>
+                    ))}
+                </div>
+            </div>
 
-            <div className="mq-config-row">
-                <section className="mq-form-section flex-1">
-                    <label className="mq-label">Number of questions</label>
+            <div className="ai-form__grid">
+                <div className="field">
+                    <div className="field__label-row">
+                        <label className="field__label" htmlFor="ai-count">Questions</label>
+                        <output className="badge badge--primary" htmlFor="ai-count">{numQuestions}</output>
+                    </div>
                     <input
-                        className="mq-input-select"
-                        type="number"
+                        id="ai-count"
+                        className="range"
+                        type="range"
                         min={1}
                         max={15}
                         value={numQuestions}
                         onChange={(e) => onNumQuestionsChange(parseInt(e.target.value, 10) || 5)}
+                        style={{ "--fill": `${((numQuestions - 1) / 14) * 100}%` } as CSSProperties}
                     />
-                </section>
+                </div>
 
-                <section className="mq-form-section flex-1">
-                    <label className="mq-label">Difficulty</label>
-                    <select
-                        className="mq-input-select"
-                        value={difficulty}
-                        onChange={(e) => onDifficultyChange(e.target.value)}
-                    >
-                        <option value="easy">Easy</option>
-                        <option value="medium">Medium</option>
-                        <option value="hard">Hard</option>
-                    </select>
-                </section>
+                <div className="field">
+                    <span className="field__label" id="ai-difficulty">Difficulty</span>
+                    <div className="segmented" role="radiogroup" aria-labelledby="ai-difficulty">
+                        {DIFFICULTIES.map((d) => (
+                            <button
+                                type="button"
+                                key={d.value}
+                                role="radio"
+                                aria-checked={difficulty === d.value}
+                                className="segmented__item"
+                                onClick={() => onDifficultyChange(d.value)}
+                            >
+                                {d.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
 
-                <section className="mq-form-section flex-1">
-                    <label className="mq-label">Language</label>
+                <div className="field">
+                    <label className="field__label" htmlFor="ai-language">Language</label>
                     <select
-                        className="mq-input-select"
+                        id="ai-language"
+                        className="select"
                         value={language}
                         onChange={(e) => onLanguageChange(e.target.value)}
                     >
-                        <option value="English">English</option>
-                        <option value="Spanish">Spanish</option>
-                        <option value="French">French</option>
-                        <option value="German">German</option>
-                        <option value="Italian">Italian</option>
-                        <option value="Portoguese">Portoguese</option>
-                        <option value="Chinese">Chinese</option>
-                        <option value="Japanese">Japanese</option>
+                        {LANGUAGES.map((l) => <option key={l} value={l}>{l}</option>)}
                     </select>
-                </section>
+                </div>
             </div>
 
-            <div className="mq-actions-footer no-border">
-                <button className="mq-btn-secondary-lg" onClick={onCancel}>Cancel</button>
-                <button className="mq-btn-primary-lg ai-magic-btn" onClick={onSubmit} disabled={!topic.trim()}>
-                    <Sparkles size={18} strokeWidth={2.5} />
-                    Generate with AI
-                </button>
+            <div className="ai-form__footer">
+                <span className="field__hint">Tip: press ⌘/Ctrl + Enter to generate</span>
+                <div className="ai-form__buttons">
+                    <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+                    <Button type="submit" variant="ai" size="lg" disabled={!topic.trim()}>
+                        <Sparkles size={18} /> Generate quiz
+                    </Button>
+                </div>
             </div>
-        </div>
+        </form>
     );
 }

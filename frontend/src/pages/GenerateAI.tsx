@@ -1,120 +1,113 @@
+import { RotateCcw, Sparkles, Wand2 } from "lucide-react";
 import { useGenerateAI } from "../hooks/useGenerateAI";
+import { AppShell } from "../components/ui/AppShell";
+import { PageHeader } from "../components/ui/PageHeader";
+import { Button } from "../components/ui/Button";
+import { ErrorAlert } from "../components/ui/Feedback";
 import { AIConfigForm } from "../components/generateAI/AIConfigForm";
-import { ActionsButtons } from "../components/createQuiz/ActionsButtons";
-import { Loader2, Wand2 } from "lucide-react";
-import "../styles/createQuiz/CreateQuiz.css";
-import "../styles/createQuiz/QuizForm.css";
-import "../styles/generateAI/GenerateAI.css";
+import { QuestionEditor } from "../components/editor/QuestionEditor";
+import { ActionBar } from "../components/editor/ActionBar";
+
+function GeneratingState() {
+  return (
+    <div className="ai-loading card animate-in" role="status" aria-live="polite">
+      <div className="ai-loading__orb">
+        <Wand2 size={30} />
+      </div>
+      <h3>Crafting your quiz…</h3>
+      <p>The AI is writing balanced questions and checking the answers. This usually takes a few seconds.</p>
+      <div className="ai-loading__lines" aria-hidden="true">
+        <span className="skeleton" />
+        <span className="skeleton" />
+        <span className="skeleton" />
+      </div>
+    </div>
+  );
+}
 
 export default function GenerateAI() {
   const { state, actions } = useGenerateAI();
+  const preview = state.previewQuiz;
 
   return (
-    <div className="mq-container">
-      <header className="mq-hero">
-        <h1 className="mq-logo ai-gradient-text">AI<span>GENERATOR</span></h1>
-        <p className="mq-lead">Let artificial intelligence design a customized set of questions in seconds.</p>
-      </header>
+    <AppShell narrow>
+      <PageHeader
+        title={<>Generate with <span className="text-gradient text-gradient--ai">AI</span></>}
+        subtitle={
+          preview
+            ? "Here's your draft. Tweak anything you like before saving it."
+            : "Describe a topic and get a ready-to-play quiz in seconds."
+        }
+        onBack={actions.goHome}
+        backLabel="Home"
+      />
 
-      <main className="mq-create-wrapper">
-        {state.loading && (
-          <div className="mq-ai-loader-container">
-            <div className="mq-spinner-wrapper">
-              <Loader2 className="mq-animate-spin" size={48} />
-              <Wand2 className="mq-pulse-icon" size={24} />
-            </div>
-            <h3>Generating your quiz...</h3>
-            <p>The AI is crafting balanced questions and verified options. This may take a few seconds.</p>
-          </div>
-        )}
+      {state.error && !state.loading && (
+        <div className="editor__alert"><ErrorAlert>{state.error}</ErrorAlert></div>
+      )}
 
-        {state.error && (
-          <div className="mq-error-banner-ai">
-            <p>{state.error}</p>
-          </div>
-        )}
+      {state.loading && <GeneratingState />}
 
-        {!state.loading && !state.previewQuiz && (
-          <AIConfigForm
-            topic={state.topic}
-            numQuestions={state.numQuestions}
-            difficulty={state.difficulty}
-            language={state.language}
-            onTopicChange={actions.setTopic}
-            onNumQuestionsChange={actions.setNumQuestions}
-            onDifficultyChange={actions.setDifficulty}
-            onLanguageChange={actions.setLanguage}
-            onSubmit={actions.generate}
-            onCancel={actions.goHome}
-          />
-        )}
+      {!state.loading && !preview && (
+        <AIConfigForm
+          topic={state.topic}
+          numQuestions={state.numQuestions}
+          difficulty={state.difficulty}
+          language={state.language}
+          onTopicChange={actions.setTopic}
+          onNumQuestionsChange={actions.setNumQuestions}
+          onDifficultyChange={actions.setDifficulty}
+          onLanguageChange={actions.setLanguage}
+          onSubmit={actions.generate}
+          onCancel={actions.goHome}
+        />
+      )}
 
-        {!state.loading && state.previewQuiz && (
-          <div className="mq-form-container">
-            <div className="mq-ai-preview-badge">
-              <span>Preview Mode: Review or edit before saving</span>
-            </div>
-
-            <section className="mq-form-section">
-              <label className="mq-label">Quiz Title</label>
+      {!state.loading && preview && (
+        <>
+          <div className="editor">
+            <div className="card card--padded field">
+              <div className="field__label-row">
+                <label className="field__label" htmlFor="ai-title">Quiz title</label>
+                <span className="badge badge--primary"><Sparkles size={12} /> AI draft</span>
+              </div>
               <input
-                className="mq-input-title"
+                id="ai-title"
+                className="input input--lg"
                 type="text"
-                value={state.previewQuiz.title}
+                value={preview.title}
                 onChange={(e) => actions.updateTitle(e.target.value)}
               />
-            </section>
-
-            <div className="mq-section-header">
-              <h2 className="mq-section-title">Generated Questions</h2>
             </div>
 
-            <div className="mq-questions-list">
-              {state.previewQuiz.questions.map((q, qIdx) => (
-                <div key={qIdx} className="mq-question-card">
-                  <div className="mq-question-header">
-                    <span className="mq-question-number">#{qIdx + 1}</span>
-                    <input
-                      className="mq-input-question"
-                      type="text"
-                      value={q.question_text}
-                      onChange={(e) => actions.updateQuestionText(qIdx, e.target.value)}
-                    />
-                  </div>
-
-                  <div className="mq-options-grid">
-                    {q.options.map((opt, idx) => (
-                      <div key={idx} className={`mq-option-item ${q.correct_answer_index === idx ? 'is-correct' : ''}`}>
-                        <label className="mq-radio-container">
-                          <input
-                            type="radio"
-                            name={`correct-${qIdx}`}
-                            checked={q.correct_answer_index === idx}
-                            onChange={() => actions.setCorrectOption(qIdx, idx)}
-                          />
-                          <span className="mq-checkmark"></span>
-                        </label>
-                        <input
-                          className="mq-input-option"
-                          type="text"
-                          value={opt}
-                          onChange={(e) => actions.updateOption(qIdx, idx, e.target.value)}
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              ))}
+            <div className="section-title editor__section-title">
+              <h2>Questions <span className="badge">{preview.questions.length}</span></h2>
             </div>
 
-            <ActionsButtons
-              onSubmit={actions.saveQuiz}
-              onCancel={actions.cancelPreview}
-              disabled={!state.isPreviewValid}
-            />
+            {preview.questions.map((q, i) => (
+              <QuestionEditor
+                key={i}
+                index={i}
+                text={q.question_text}
+                options={q.options}
+                correctIndex={q.correct_answer_index}
+                onTextChange={(v) => actions.updateQuestionText(i, v)}
+                onOptionChange={(o, v) => actions.updateOption(i, o, v)}
+                onCorrectChange={(o) => actions.setCorrectOption(i, o)}
+              />
+            ))}
           </div>
-        )}
-      </main>
-    </div>
+
+          <ActionBar status={<span className="status-ok"><Sparkles size={16} /> Review, then save</span>}>
+            <Button variant="ghost" onClick={actions.cancelPreview}>
+              <RotateCcw size={16} /> Start over
+            </Button>
+            <Button variant="primary" onClick={actions.saveQuiz} disabled={!state.isPreviewValid}>
+              Save quiz
+            </Button>
+          </ActionBar>
+        </>
+      )}
+    </AppShell>
   );
 }
