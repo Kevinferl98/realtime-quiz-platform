@@ -271,6 +271,13 @@ button.page-header__eyebrow:hover {
   background: var(--surface-2);
 }
 
+.btn--danger {
+  color: #fff;
+  background: var(--danger);
+  box-shadow: 0 10px 24px -10px rgba(239, 68, 68, 0.6);
+}
+.btn--danger:hover:not(:disabled) { filter: brightness(1.08); }
+
 .btn--danger-ghost {
   color: var(--text-muted);
 }
@@ -674,4 +681,82 @@ button.page-header__eyebrow:hover {
 .quiz-card--skeleton {
   height: 228px;
   animation: none;
+}
+
+/* ---------- Dialog ---------- */
+.dialog {
+  width: min(440px, calc(100vw - 32px));
+  max-width: none;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+}
+
+.dialog[open] {
+  animation: dialog-in 220ms var(--ease) both;
+}
+
+.dialog::backdrop {
+  background: rgba(14, 12, 27, 0.5);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  animation: fade-in 200ms ease both;
+}
+
+@keyframes dialog-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.97); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+
+.dialog__panel {
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.dialog__icon {
+  width: 48px;
+  height: 48px;
+  margin-bottom: 18px;
+  display: grid;
+  place-items: center;
+  border-radius: 14px;
+  background: var(--danger-soft);
+  color: var(--danger-ink);
+}
+
+.dialog__title {
+  font-size: 20px;
+}
+
+.dialog__text {
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: 15px;
+}
+
+.dialog__text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.dialog__error {
+  width: 100%;
+  margin-top: 16px;
+}
+
+.dialog__actions {
+  width: 100%;
+  margin-top: 24px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
 }

@@ -5,6 +5,7 @@ import { AppShell } from "../components/ui/AppShell";
 import { PageHeader } from "../components/ui/PageHeader";
 import { Button } from "../components/ui/Button";
 import { EmptyState, ErrorAlert } from "../components/ui/Feedback";
+import { ConfirmDialog } from "../components/ui/ConfirmDialog";
 import { QuizCard, QuizGridSkeleton } from "../components/ui/QuizCard";
 
 export default function MyQuizzesPage() {
@@ -32,7 +33,7 @@ export default function MyQuizzesPage() {
         }
 
         return (
-            <div className="quiz-grid" aria-busy={state.loading}>
+            <div className="quiz-grid">
                 {state.myQuizzes.map((quiz, i) => (
                     <QuizCard
                         key={quiz.quizId}
@@ -44,10 +45,9 @@ export default function MyQuizzesPage() {
                                 variant="danger-ghost"
                                 size="sm"
                                 icon
-                                onClick={() => actions.deleteQuiz(quiz.quizId)}
+                                onClick={() => actions.requestDelete(quiz)}
                                 aria-label={`Delete ${quiz.title}`}
                                 title="Delete quiz"
-                                disabled={state.loading}
                             >
                                 <Trash2 size={16} />
                             </Button>
@@ -83,6 +83,21 @@ export default function MyQuizzesPage() {
                 }
             />
             {renderList()}
+
+            <ConfirmDialog
+                open={state.quizToDelete !== null}
+                title="Delete this quiz?"
+                description={
+                    <>
+                        <strong>{state.quizToDelete?.title}</strong> will be permanently deleted. This can't be undone.
+                    </>
+                }
+                confirmLabel="Delete quiz"
+                loading={state.deleting}
+                error={state.deleteError}
+                onConfirm={actions.confirmDelete}
+                onCancel={actions.cancelDelete}
+            />
         </AppShell>
     );
 }
