@@ -1,117 +1,128 @@
+<div align="center">
+
 # Real-Time Quiz Platform
+
+**Create quizzes, generate them with AI, and play them live with friends.**<br/>
+A distributed, horizontally scalable multiplayer quiz platform built with FastAPI, WebSockets, Redis, gRPC and React.
+
 ![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)
 ![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-DC382D?style=for-the-badge&logo=redis&logoColor=white)
+![MongoDB](https://img.shields.io/badge/MongoDB-47A248?style=for-the-badge&logo=mongodb&logoColor=white)
+![gRPC](https://img.shields.io/badge/gRPC-244c5a?style=for-the-badge&logo=grpc&logoColor=white)
+![Keycloak](https://img.shields.io/badge/Keycloak-4D4D4D?style=for-the-badge&logo=keycloak&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
-![MongoDB](https://img.shields.io/badge/MongoDB-%234ea94b.svg?style=for-the-badge&logo=mongodb&logoColor=white)
 ![Ollama](https://img.shields.io/badge/Ollama-000000?style=for-the-badge&logo=ollama&logoColor=white)
 
-A real-time multiplayer quiz platform where users can create, join, and compete in interactive challenges. Built with a distributed microservices architecture to handle persistent quiz data and low-latency game states.
+[![Game Service CI](https://github.com/Kevinferl98/realtime-quiz-platform/actions/workflows/game-service-ci.yml/badge.svg)](https://github.com/Kevinferl98/realtime-quiz-platform/actions/workflows/game-service-ci.yml)
+[![Quiz Service CI](https://github.com/Kevinferl98/realtime-quiz-platform/actions/workflows/quiz-service-ci.yml/badge.svg)](https://github.com/Kevinferl98/realtime-quiz-platform/actions/workflows/quiz-service-ci.yml)
+[![AI Service CI](https://github.com/Kevinferl98/realtime-quiz-platform/actions/workflows/ai-service-ci.yml/badge.svg)](https://github.com/Kevinferl98/realtime-quiz-platform/actions/workflows/ai-service-ci.yml)
+[![Frontend CI](https://github.com/Kevinferl98/realtime-quiz-platform/actions/workflows/frontend-ci.yml/badge.svg)](https://github.com/Kevinferl98/realtime-quiz-platform/actions/workflows/frontend-ci.yml)
 
-## Key features
-- **Multiplayer Rooms**: Join live sessions via WebSockets for a synchronized gaming experience.
+<img src="docs/screenshots/home.png" alt="QuizPlatform home page" width="100%"/>
 
-- **Solo Mode**: Practice quizzes individually at your own pace.
+</div>
 
-- **Quiz Creator**: Registered users can design and save custom quizzes.
+## Highlights
 
-- **Hybrid Auth**: Seamless access for both registered users and anonymous guests.
+- **Live multiplayer rooms**: the host opens a room, shares a 5-letter code, and everyone answers the same question at the same time over WebSockets. Faster correct answers score more points.
+- **Built to scale out**: the game service runs **multiple replicas** behind Traefik. Redis is the single source of truth, so a player can be connected to any replica and still see the same game.
+- **AI quiz generation**: describe a topic and a local LLM (Ollama) returns a ready-to-play quiz, validated against a strict JSON schema.
+- **Quiz editor and solo mode**: write your own quizzes, or practice any public quiz on your own.
+- **Hybrid auth**: registered users log in with Keycloak; guests can join a room with just a nickname.
+- **Observable by default**: OpenTelemetry traces and structured logs from every service, correlated in Grafana.
 
-## Architecture Diagram
+## Architecture
+
 <p align="center">
-    <img src="docs/Architecture.svg" alt="Architecture" width="80%"/>
+  <img src="docs/Architecture.svg" alt="Architecture diagram" width="85%"/>
 </p>
 
-The system is designed as a distributed set of services:
+| Component | Role | Tech |
+|---|---|---|
+| **API Gateway** | Single entry point: path-based routing, load balancing across replicas, WebSocket upgrades | Traefik |
+| **Quiz Service** | Quiz CRUD over REST, plus a gRPC server used by the game service | FastAPI, MongoDB, gRPC |
+| **Game Service** | Rooms, WebSocket connections and the real-time game loop | FastAPI, WebSockets, Redis |
+| **AI Service** | Generates structured quizzes from a prompt | FastAPI, Ollama |
+| **Identity Provider** | Users, login and sign-up, JWT issuing | Keycloak, PostgreSQL |
+| **Frontend** | Single-page app served by nginx | React 19, TypeScript, Vite, TanStack Query |
+| **Observability** | Traces, logs and dashboards | OpenTelemetry, Tempo, Loki, Alloy, Grafana |
 
-**API Gateway**: It serves as the single entry point, handling dynamic routing, load balancing across service replicas, and managing WebSocket protocol upgrades for the entire ecosystem.
+Every backend service validates Keycloak JWTs on its own, so no service has to trust the gateway blindly.
 
-**Quiz Service**: A Python (FastAPI) service that manages the lifecycle of quizzes (CRUD), persisting data in MongoDB.
+## How a live game works
 
-**Game Service**: The core engine for multiplayer logic. It handles WebSocket connections for real-time interaction and uses Redis Pub/Sub to synchronize state across multiple instances.
+1. **Room state lives in Redis**, not in memory. Mutations that must be atomic (create room, add player, start, save answer, close answers) are **Lua scripts**, so concurrent replicas never race each other.
+2. **Nobody writes to sockets directly** for room-wide events. Everything is published to a Redis channel `room_{id}`, and each replica forwards it to the sockets it holds.
+3. **Exactly one replica runs the game loop.** Starting a game is a Lua compare-and-set; the winner runs the question → reveal → leaderboard cycle as an asyncio task.
+4. **Early cutoff**: when the last player answers, the engine is woken up immediately instead of waiting for the full timer.
+5. **Fair scoring**: points decay with response time, measured with Redis server timestamps so clock skew between replicas doesn't matter.
+6. **WebSocket auth with tickets**: browsers can't send headers on a WebSocket upgrade, so logged-in users first get a single-use, 10-second ticket over REST and pass it in the connection URL.
 
-**AI Service**: A Python (FastAPI) service integrated with Ollama that leverages LLMs to automatically generate structured quizzes based on user prompts.
+## Technical decisions
 
-**Identity Provider**: Keycloak (backed by PostgreSQL) manages user identity, ensuring secure access to the creator dashboard.
+**Redis as the single source of truth.** Keeping game state out of process memory is what makes it possible to run several game service replicas. Any replica can serve any player, and adding capacity is just a matter of adding replicas.
 
-## Tech Stack
+**gRPC between game and quiz services.** Internal calls use gRPC with a Protobuf contract: less overhead than JSON over HTTP and a strictly typed interface between services.
 
-**Frontend:** React with TypeScript
+**Traefik with Docker labels.** Routing is declared next to each service in `docker-compose.yml`. Traefik discovers services and their replicas automatically and handles WebSocket upgrades natively.
 
-**Backend:** Python & FastAPI for high-performance asynchronous endpoints.
+**Protocol-level heartbeats.** Dead connections are detected with Uvicorn's WebSocket ping/pong instead of application-level heartbeats, so silent disconnects don't leak resources.
 
-**Inter-service Communication:** gRPC for efficient, low-latency communication between the Game and Quiz services.
+**Structured LLM output.** The AI service passes the Pydantic response schema to Ollama as the output format, then validates the result again. Provider errors are mapped to clean `502`/`504` responses.
 
-**Real-time:** WebSockets for bi-directional client-server communication.
+**Shared observability library.** Logging and tracing setup lives in a separate, versioned package ([fastapi-observability-lib](https://github.com/Kevinferl98/fastapi-observability-lib)) reused by all services. Logs are structured JSON with `trace_id` / `span_id`, so a log line links straight to its trace in Grafana.
 
-**MongoDB**: Scalable NoSQL for quiz storage.
+**CI per service.** Each service has its own GitHub Actions workflow, triggered only by changes to its path: Ruff and pytest (80% coverage gate) for the backend, ESLint, type check, Vitest and build for the frontend.
 
-**Redis**: In-memory store for game session state and real-time messaging.
+## Tech stack
 
-**PostgreSQL**: Relational storage for Keycloak identity data.
+| Area | Technologies |
+|---|---|
+| Frontend | React 19, TypeScript, Vite, TanStack Query, keycloak-js, Vitest, Testing Library |
+| Backend | Python, FastAPI, Pydantic, WebSockets, gRPC / Protobuf |
+| Data | MongoDB (quizzes), Redis (game state, Pub/Sub), PostgreSQL (Keycloak) |
+| AI | Ollama with YAML prompt templates and structured output |
+| Infrastructure | Docker Compose, Traefik, Keycloak |
+| Observability | OpenTelemetry, Grafana Tempo, Grafana Loki, Grafana Alloy, Grafana |
+| CI | GitHub Actions, Ruff, pytest, ESLint |
 
-**Observability**: OpenTelemetry tracing with Tempo, centralized logs with Loki (ingested by Alloy), and visualization in Grafana.
-
-## Technical Decisions
-**API Gateway & Load Balancing**: The system utilizes Traefik as a single entry point, managing dynamic Service Discovery via Docker labels. It acts as both a reverse proxy and a Load Balancer, distributing traffic across service replicas and natively handling WebSocket protocol upgrades.
-
-**gRPC vs REST**: Using gRPC for internal service communication (Game Service → Quiz Service) allows to reduce overhead and benefit from strict Protobuf contract definition.
-
-**Redis for State Management**: Redis provides low-latency access to volatile game state and enables state synchronization between Game Service replicas.
-
-**WebSocket Connection Resilience**: To prevent resource leaks caused by silent client disconnections, the Game Service leverages native Uvicorn protocol-level heartbeats.
-
-**Horizontal Scalability**: The architecture is designed to scale horizontally. By combining Traefik’s load balancing with Redis Pub/Sub, the platform can handle increased loads by simply spinning up more service replicas without losing state consistency.
-
-**CI**: Automated pipeline via GitHub Actions that runs Linter and Unit Tests on every push, ensuring code quality and coverage for the backend.
-
-**Observability**: Traces and logs are centralized in Grafana. Backend services emit OpenTelemetry traces and structured JSON logs with `trace_id` / `span_id` correlation.
-
-**Shared Observability Library**: Logging and tracing is decoupled into a dedicated, reusable GitHub repository (fastapi-observability-lib).
-
-## Running the Application
+## Getting started
 
 ### Prerequisites
-- Docker
-- Docker Compose
-- Ollama (Required only if you want to use the AI quiz generation feature)
 
-### Setup
+- Docker and Docker Compose
+- [Ollama](https://ollama.com/), only if you want AI quiz generation
 
-1. Copy the example environment file to create your local `.env` file:
-   ```bash
-   cp .env.example .env
-   ```
+### Run it
 
-2. Configure Ollama (Optional for AI Generation).
-   Ensure Ollama is running locally on your machine and has the required model pulled (e.g., `llama3.1:8b` or your configured model):
-   ```bash
-   ollama run llama3.1:8b
-   ```
+```bash
+git clone https://github.com/Kevinferl98/realtime-quiz-platform.git
+cd realtime-quiz-platform
+cp .env.example .env
+docker compose up -d
+```
 
-3. Launch the full application:
-   ```bash
-   docker compose up -d
-   ```
-Once running, the web interface will be available at: **http://localhost**
+Optional, for AI generation: start Ollama on the host and pull the model set in `OLLAMA_MODEL_NAME` (default `llama3.1:8b`).
 
-### Observability Endpoints
+```bash
+ollama pull llama3.1:8b
+```
 
-The application includes an observability stack based on **OpenTelemetry**, **Grafana Tempo**, and **Grafana Loki** for distributed tracing and centralized logging.
+### Endpoints
 
-- **Grafana**: **http://localhost:3000**
+| URL | What |
+|---|---|
+| http://localhost | The web app |
+| http://localhost:3000 | Grafana (traces and logs) |
+| http://localhost:8085 | Traefik dashboard |
 
-   From Grafana you can inspect service traces, search structured logs, and correlate requests across microservices using `trace_id` and `span_id`.
+Create an account from the login page to write quizzes and host games. Guests can join a game with a room code, no account needed.
 
-## Using the Application
-
-Start by creating a new quiz room or joining an existing one using a room code. Once inside, participants are automatically connected through a WebSocket session that keeps the game state synchronized in real time.
-
-When the host starts the quiz, questions are broadcast simultaneously to all connected players. Each participant can select an answer, and the system immediately processes and updates responses across all clients without requiring page refreshes.
-
-This demo showcases real-time multiplayer synchronization, where both question delivery are handled instantly.
+## Demo
 
 <p align="center">
-<img src="docs/game-room.gif" alt="game room" width="100%"/>
+  <img src="docs/game-room.gif" alt="A live game with two players" width="100%"/>
 </p>
