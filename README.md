@@ -124,5 +124,5 @@ Create an account from the login page to write quizzes and host games. Guests ca
 ## Demo
 
 <p align="center">
-  <img src="docs/game-room.gif" alt="A live game with several players" width="100%"/>
+  <img src="docs/game-room.gif" alt="A live game with two players" width="100%"/>
 </p>
