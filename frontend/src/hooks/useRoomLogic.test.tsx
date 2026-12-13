@@ -285,7 +285,7 @@ describe("server errors and cancellation", () => {
         }
     );
 
-    it.each(["ANSWER_ALREADY_SUBMITTED", "FORBIDDEN"])(
+    it.each(["ANSWER_ALREADY_SUBMITTED", "FORBIDDEN", "NOT_JOINED"])(
         "clears the selected answer and stays in the room on %s",
         async (code) => {
             const { ws, result } = joinAsGuest();

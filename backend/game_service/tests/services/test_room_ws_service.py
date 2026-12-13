@@ -103,7 +103,8 @@ async def test_handle_answer(service, mock_redis, mock_websocket):
 
     session = RoomSession(
         player_id="p1",
-        role="player"
+        role="player",
+        joined=True
     )
     action = AnswerAction(type="answer", answer="A")
 
@@ -153,7 +154,8 @@ async def test_handle_answer_when_already_submitted_sends_error_message(service,
 
     session = RoomSession(
         player_id="p1",
-        role="player"
+        role="player",
+        joined=True
     )
     action = AnswerAction(type="answer", answer="A")
 
@@ -187,7 +189,8 @@ async def test_handle_answer_when_question_closed_sends_error_message(service, m
 
     session = RoomSession(
         player_id="p1",
-        role="player"
+        role="player",
+        joined=True
     )
     action = AnswerAction(type="answer", answer="A")
 
@@ -281,3 +284,99 @@ async def test_handle_connection_rejects_ticket_for_another_room(
     mock_websocket.close.assert_awaited_once()
     service.manager.connect.assert_not_awaited()
     service.manager.disconnect.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_initialize_session_marks_host_as_joined(service, mock_websocket):
+    session = await service._initialize_session(mock_websocket, "room1", None, "host-id", "John")
+
+    assert session.joined is True
+
+@pytest.mark.asyncio
+async def test_initialize_session_does_not_mark_guest_as_joined(service, mock_redis, mock_websocket):
+    session = await service._initialize_session(mock_websocket, "room1", None, "guest-id", None)
+
+    assert session.joined is False
+    mock_redis.add_player_if_not_exists.assert_not_called()
+
+@pytest.mark.asyncio
+async def test_handle_join_guest_marks_session_as_joined(service, mock_websocket):
+    session = RoomSession(player_id="p1", role="player")
+
+    await service._handle_join("room1", session, JoinAction(type="join", name="John"), mock_websocket)
+
+    assert session.joined is True
+
+@pytest.mark.asyncio
+async def test_handle_join_twice_is_ignored(service, mock_redis, mock_websocket):
+    session = RoomSession(player_id="p1", role="player")
+    action = JoinAction(type="join", name="John")
+
+    await service._handle_join("room1", session, action, mock_websocket)
+    await service._handle_join("room1", session, action, mock_websocket)
+
+    mock_redis.add_player_if_not_exists.assert_called_once()
+    mock_websocket.close.assert_not_called()
+
+@pytest.mark.asyncio
+async def test_handle_join_after_start_is_rejected(service, mock_redis, mock_websocket):
+    mock_redis.get_room.return_value = Room(
+        room_id="1",
+        owner_id="host-id",
+        quiz_id="1",
+        current_question_index=0,
+        status=RoomStatus.STARTED
+    )
+    session = RoomSession(player_id="p1", role="player")
+
+    await service._handle_join("room1", session, JoinAction(type="join", name="John"), mock_websocket)
+
+    assert session.joined is False
+    assert session.username is None
+    mock_redis.add_player_if_not_exists.assert_not_called()
+    mock_websocket.send_json.assert_called_once_with({
+        "type": "error",
+        "code": "ROOM_ALREADY_STARTED",
+        "message": "Room already started"
+    })
+
+@pytest.mark.asyncio
+async def test_handle_answer_from_guest_not_joined_is_rejected(service, mock_redis, mock_websocket):
+    mock_redis.get_room.return_value = Room(
+        room_id="1",
+        owner_id="host-id",
+        quiz_id="1",
+        current_question_index=0,
+        status=RoomStatus.STARTED
+    )
+    session = RoomSession(player_id="p1", role="player")
+
+    await service._handle_answer(mock_websocket, "room1", session, AnswerAction(type="answer", answer="A"))
+
+    mock_redis.save_answer.assert_not_called()
+    mock_redis.publish_room_message.assert_not_called()
+    mock_websocket.send_json.assert_called_once_with({
+        "type": "error",
+        "code": "NOT_JOINED",
+        "message": "You must join the room before answering"
+    })
+
+@pytest.mark.asyncio
+async def test_handle_answer_when_player_not_in_roster_is_rejected(service, mock_redis, mock_websocket):
+    mock_redis.get_room.return_value = Room(
+        room_id="1",
+        owner_id="host-id",
+        quiz_id="1",
+        current_question_index=0,
+        status=RoomStatus.STARTED
+    )
+    mock_redis.save_answer.return_value = SaveAnswerResult.NOT_IN_ROOM
+    session = RoomSession(player_id="p1", role="player", joined=True)
+
+    await service._handle_answer(mock_websocket, "room1", session, AnswerAction(type="answer", answer="A"))
+
+    mock_redis.publish_room_message.assert_not_called()
+    mock_websocket.send_json.assert_called_once_with({
+        "type": "error",
+        "code": "NOT_JOINED",
+        "message": "You must join the room before answering"
+    })

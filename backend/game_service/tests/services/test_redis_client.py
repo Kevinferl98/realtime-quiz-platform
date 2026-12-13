@@ -254,7 +254,7 @@ async def test_save_answer(redis_client):
     redis_client.redis.time.assert_awaited_once()
     assert result == SaveAnswerResult.SAVED
     redis_client._save_answer_script.assert_awaited_once_with(
-        keys=["room:123", "room:123:answers:0"],
+        keys=["room:123", "room:123:answers:0", "room:123:players"],
         args=[
             "player_1",
             RoomAnswer(answer=answer, timestamp=expected_timestamp).model_dump_json(),

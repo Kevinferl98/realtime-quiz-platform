@@ -17,3 +17,4 @@ class SaveAnswerResult(IntEnum):
     SAVED = 1
     QUESTION_CLOSED = 2
     ALREADY_SUBMITTED = 3
+    NOT_IN_ROOM = 4
