@@ -3,6 +3,7 @@ from app.services.grpc_generated import quiz_service_pb2, quiz_service_pb2_grpc
 from app.services.quiz_service import QuizService
 from app.repositories.quiz_repository import QuizRepository
 from app.db.mongo_client import mongo_db
+from app.exception import DatabaseError, QuizNotFoundError
 from opentelemetry import trace
 from opentelemetry.context import attach, detach
 from opentelemetry.propagate import extract
@@ -23,10 +24,14 @@ class QuizServiceServicer(quiz_service_pb2_grpc.QuizServiceServicer):
         token = attach(extracted_ctx)
         try:
             with tracer.start_as_current_span("grpc.GetQuizById"):
-                quiz_data = self.quiz_service.get_quiz_by_id(request.quizId)
-
-                if not quiz_data:
+                try:
+                    quiz_data = self.quiz_service.get_quiz_by_id(request.quizId)
+                except QuizNotFoundError:
+                    logger.info("grpc_quiz_not_found", quiz_id=request.quizId)
                     await context.abort(grpc.StatusCode.NOT_FOUND, "Quiz not found")
+                except DatabaseError:
+                    logger.exception("grpc_quiz_fetch_failed", quiz_id=request.quizId)
+                    await context.abort(grpc.StatusCode.INTERNAL, "Error fetching quiz")
 
                 return quiz_service_pb2.Quiz(
                     quizId=quiz_data["quizId"],
