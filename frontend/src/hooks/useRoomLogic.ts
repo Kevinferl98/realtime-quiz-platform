@@ -149,7 +149,11 @@ export function useRoomLogic() {
             onError: (code, message) => {
                 alert(message);
 
-                if (code === "ANSWER_ALREADY_SUBMITTED" || code === "FORBIDDEN") {
+                if (
+                    code === "ANSWER_ALREADY_SUBMITTED" ||
+                    code === "FORBIDDEN" ||
+                    code === "NOT_JOINED"
+                ) {
                     setSelectedAnswer(null);
                 }
 

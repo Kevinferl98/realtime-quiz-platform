@@ -2,11 +2,20 @@ from typing import Optional
 from app.schemas.auth import AccessTokenPayload
 
 class RoomSession:
-    def __init__(self, player_id: str, role: str, username: Optional[str] = None, user_payload: Optional[AccessTokenPayload] = None):
+    def __init__(
+        self,
+        player_id: str,
+        role: str,
+        username: Optional[str] = None,
+        user_payload: Optional[AccessTokenPayload] = None,
+        joined: bool = False,
+    ):
         self.player_id = player_id
         self.username = username
         self.role = role
         self.user_payload = user_payload
+        # True once the player has been added to the Redis roster.
+        self.joined = joined
 
     @property
     def is_host(self) -> bool:
@@ -22,3 +31,6 @@ class RoomSession:
     
     def set_username(self, username: str) -> None:
         self.username = username
+
+    def mark_joined(self) -> None:
+        self.joined = True

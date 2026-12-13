@@ -180,7 +180,7 @@ class RedisClient:
         room_answer = RoomAnswer(answer=answer, timestamp=current_timestamp)
 
         result = await self._save_answer_script(
-            keys=[RedisKeys.room(room_id), answers_key],
+            keys=[RedisKeys.room(room_id), answers_key, RedisKeys.players(room_id)],
             args=[player_id, room_answer.model_dump_json(), str(question_index)]
         )
 

@@ -122,6 +122,7 @@ class RoomWebSocketService:
         # Anonymous players are deferred from the Redis roster until they explicitly pick a name.
         if session.is_host or session.is_authenticated:
             await self._add_player(session, room_id, websocket)
+            session.mark_joined()
         
         await self._broadcast_player_joined(room_id)
 
@@ -161,12 +162,22 @@ class RoomWebSocketService:
 
     async def _handle_join(self, room_id: str, session: RoomSession, data: JoinAction, websocket: WebSocket) -> None:
         """Finalizes the profile registration for non-authenticated guest players."""
-        if session.is_authenticated:
+        if session.is_authenticated or session.joined:
+            return
+
+        # Joining is only allowed in the lobby, like connecting (see _initialize_session).
+        room = await self.redis.get_room(room_id)
+        if not room or room.status != RoomStatus.CREATED:
+            await self._send_message(
+                websocket,
+                ErrorMessage(code="ROOM_ALREADY_STARTED", message="Room already started")
+            )
             return
 
         session.set_username(data.name)
 
         await self._add_player(session, room_id, websocket)
+        session.mark_joined()
 
         await self._broadcast_player_joined(room_id)
 
@@ -183,6 +194,10 @@ class RoomWebSocketService:
 
     async def _handle_answer(self, websocket: WebSocket, room_id: str, session: RoomSession, data: AnswerAction) -> None:
         """Saves a player submission and notifies the cluster for real-time early-cutoff logic."""
+        if not session.joined:
+            await self._send_not_joined(websocket)
+            return
+
         room_meta = await self.redis.get_room(room_id)
         if not room_meta:
             return
@@ -204,6 +219,11 @@ class RoomWebSocketService:
         )
 
         if result == SaveAnswerResult.ROOM_NOT_FOUND:
+            return
+
+        # Players missing from the roster must not count towards the early cutoff or scoring.
+        if result == SaveAnswerResult.NOT_IN_ROOM:
+            await self._send_not_joined(websocket)
             return
 
         if result == SaveAnswerResult.QUESTION_CLOSED:
@@ -245,6 +265,12 @@ class RoomWebSocketService:
         )
 
         await self.redis.publish_room_message(room_id, msg.model_dump())
+
+    async def _send_not_joined(self, websocket: WebSocket) -> None:
+        await self._send_message(
+            websocket,
+            ErrorMessage(code="NOT_JOINED", message="You must join the room before answering")
+        )
 
     async def _send_message(self, websocket: WebSocket, message: BaseModel) -> None:
         """Helper to send a strongly typed Pydantic message model over the socket."""
