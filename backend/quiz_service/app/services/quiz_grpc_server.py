@@ -1,3 +1,4 @@
+import asyncio
 import grpc
 from app.services.grpc_generated import quiz_service_pb2, quiz_service_pb2_grpc
 from app.services.quiz_service import QuizService
@@ -25,7 +26,11 @@ class QuizServiceServicer(quiz_service_pb2_grpc.QuizServiceServicer):
         try:
             with tracer.start_as_current_span("grpc.GetQuizById"):
                 try:
-                    quiz_data = self.quiz_service.get_quiz_by_id(request.quizId)
+                    # QuizService is synchronous (pymongo): run it in a worker thread
+                    # so it does not block the event loop shared with FastAPI.
+                    quiz_data = await asyncio.to_thread(
+                        self.quiz_service.get_quiz_by_id, request.quizId
+                    )
                 except QuizNotFoundError:
                     logger.info("grpc_quiz_not_found", quiz_id=request.quizId)
                     await context.abort(grpc.StatusCode.NOT_FOUND, "Quiz not found")

@@ -1,3 +1,5 @@
+import asyncio
+import threading
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 import grpc
@@ -73,6 +75,27 @@ class TestQuizServiceServicer:
             grpc.StatusCode.INTERNAL,
             "Error fetching quiz"
         )
+
+    async def test_get_quiz_by_id_does_not_block_event_loop(self, mock_service):
+        release = threading.Event()
+
+        def blocking_get(quiz_id):
+            # The event loop can only set the event if this call is not running on it
+            assert release.wait(timeout=2), "event loop was blocked"
+            return {"quizId": quiz_id, "title": "T", "questions": []}
+
+        mock_service.get_quiz_by_id.side_effect = blocking_get
+        servicer = QuizServiceServicer(quiz_service=mock_service)
+        context = AsyncMock(spec=grpc.aio.ServicerContext)
+
+        task = asyncio.create_task(
+            servicer.GetQuizById(quiz_service_pb2.GetQuizRequest(quizId="q"), context)
+        )
+        await asyncio.sleep(0)
+        release.set()
+        response = await asyncio.wait_for(task, timeout=5)
+
+        assert response.quizId == "q"
 
 
 @pytest.fixture
