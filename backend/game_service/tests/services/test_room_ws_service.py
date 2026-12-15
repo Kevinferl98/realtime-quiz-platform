@@ -1,4 +1,5 @@
 import pytest
+from fastapi import WebSocketDisconnect
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 from app.services.redis.redis_client import RedisClient
 from app.services.room_manager import RoomManager
@@ -272,7 +273,28 @@ async def test_handle_connection_registers_the_socket_before_the_session(service
     room_id_arg, player_id_arg, connection_id = service.manager.register_player_ws.await_args.args[1:]
     assert (room_id_arg, player_id_arg) == ("room1", "user-1")
     mock_redis.set_presence.assert_awaited_once_with("room1", "user-1", connection_id)
-    service.manager.disconnect.assert_awaited_once_with("room1", mock_websocket, is_host=False)
+    service.manager.disconnect.assert_awaited_once_with(
+        "room1", mock_websocket, is_host=False, server_restart=False
+    )
+
+@pytest.mark.parametrize("code, server_restart", [(1012, True), (1001, False)])
+@pytest.mark.asyncio
+async def test_handle_connection_flags_closes_caused_by_a_server_restart(
+        service, mock_websocket, mock_redis, code, server_restart
+):
+    mock_redis.retrieve_and_delete_ticket.return_value = WSTicket(
+        player_id="user-1",
+        username="User",
+        user_payload=AccessTokenPayload(sub="user-1"),
+        room_id="room1",
+    )
+    mock_websocket.iter_json = MagicMock(side_effect=WebSocketDisconnect(code=code))
+
+    await service.handle_connection(mock_websocket, "room1", "ticket-value")
+
+    service.manager.disconnect.assert_awaited_once_with(
+        "room1", mock_websocket, is_host=False, server_restart=server_restart
+    )
 
 async def _empty_stream():
     return

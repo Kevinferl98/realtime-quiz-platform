@@ -190,9 +190,6 @@ class RedisClient:
             for i in range(0, len(raw_list), 2)
         }
 
-    async def count_answers(self, room_id: str, question_index: int) -> int:
-        return await self.redis.hlen(RedisKeys.answers(room_id, question_index))
-
     async def get_leaderboard(
             self,
             room_id: str,
@@ -362,6 +359,19 @@ class RedisClient:
             args=[player_id, connection_id],
         )
         return bool(result)
+
+    async def all_online_answered(self, room_id: str, question_index: int) -> bool:
+        """True when every connected player has answered (and at least one is connected).
+
+        Compares sets rather than counts: a player who answered and then went offline
+        must not stand in for a connected player who has not answered yet.
+        """
+        async with self.redis.pipeline(transaction=True) as pipe:
+            pipe.hkeys(RedisKeys.online(room_id))
+            pipe.hkeys(RedisKeys.answers(room_id, question_index))
+            online, answered = await pipe.execute()
+
+        return bool(online) and set(online) <= set(answered)
 
     async def count_online(self, room_id: str) -> int:
         return await self.redis.hlen(RedisKeys.online(room_id))

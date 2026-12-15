@@ -196,10 +196,7 @@ class QuizEngine:
         return now - self._empty_since >= EMPTY_ROOM_GRACE
 
     async def _everyone_answered(self, index: int) -> bool:
-        players = await self._redis.count_online(self.room_id)
-        if not players:
-            return False
-        return await self._redis.count_answers(self.room_id, index) >= players
+        return await self._redis.all_online_answered(self.room_id, index)
 
     async def _sleep_until(self, deadline: float | None) -> None:
         remaining = await self._remaining(deadline)

@@ -241,3 +241,18 @@ async def test_player_answer_survives_until_the_next_question(client):
     await client.advance_phase(ROOM, TOKEN, EnginePhase.QUESTION_OPEN, 1, 15)
 
     assert await client.get_player_answer(ROOM, 0, "p1") is None
+
+
+async def test_all_online_answered_compares_players_not_counts(client):
+    assert await client.all_online_answered(ROOM, 0) is False
+
+    await client.set_presence(ROOM, "p1", "c1")
+    await client.set_presence(ROOM, "p2", "c2")
+    # p3 answered, then went offline: it must not count for p2.
+    await client.redis.hset(RedisKeys.answers(ROOM, 0), mapping={"p1": "{}", "p3": "{}"})
+
+    assert await client.all_online_answered(ROOM, 0) is False
+
+    await client.redis.hset(RedisKeys.answers(ROOM, 0), "p2", "{}")
+
+    assert await client.all_online_answered(ROOM, 0) is True

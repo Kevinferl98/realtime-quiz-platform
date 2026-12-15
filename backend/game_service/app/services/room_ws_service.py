@@ -30,6 +30,8 @@ logger = get_logger(__name__)
 
 client_message_adapter = TypeAdapter(ClientMessage)
 
+SERVICE_RESTART_CLOSE_CODE = 1012
+
 class RoomWebSocketService:
     """Manages the lifecycle of individual WebSocket connections, parsing inbound user actions."""
     def __init__(self, manager: RoomManager, redis: RedisClient):
@@ -40,6 +42,7 @@ class RoomWebSocketService:
         """Accepts a connection, validates the ticket and starts the event loop."""
         registered = False
         is_host = False
+        server_restart = False
         try:
             ticket_data = await self._consume_ticket(ticket, room_id)
             if ticket_data.room_id != room_id:
@@ -65,7 +68,9 @@ class RoomWebSocketService:
         except ValueError as e:
             logger.warning(f"Rejected WebSocket connection: {e}")
             await websocket.close()
-        except WebSocketDisconnect:
+        except WebSocketDisconnect as e:
+            # uvicorn closes sockets with 1012 (service restart) when this replica shuts down.
+            server_restart = e.code == SERVICE_RESTART_CLOSE_CODE
             logger.info(f"WebSocket disconnected gracefully or timed out for room {room_id}")
         except Exception as e:
             logger.error(f"WebSocket closed with error in room {room_id}: {e}")
@@ -75,6 +80,7 @@ class RoomWebSocketService:
                     websocket,
                     room_id,
                     is_host=is_host,
+                    server_restart=server_restart,
                 )
 
     async def _consume_ticket(self, ticket: str | None, room_id: str) -> WSTicket:
@@ -183,9 +189,10 @@ class RoomWebSocketService:
         websocket: WebSocket,
         room_id: str,
         is_host: bool = False,
+        server_restart: bool = False,
     ) -> None:
         """Cleans up the localized active session inside RoomManager when the socket drops."""
-        await self.manager.disconnect(room_id, websocket, is_host=is_host)
+        await self.manager.disconnect(room_id, websocket, is_host=is_host, server_restart=server_restart)
 
     async def _handle_join(self, room_id: str, session: RoomSession, data: JoinAction, websocket: WebSocket) -> None:
         """Finalizes the profile registration for non-authenticated guest players."""

@@ -59,7 +59,7 @@ def mock_redis():
     redis.get_answers.return_value = {}
     redis.get_leaderboard.return_value = []
     redis.count_online.return_value = 2
-    redis.count_answers.return_value = 0
+    redis.all_online_answered.return_value = False
     return redis
 
 
@@ -224,7 +224,7 @@ async def test_resume_of_a_finished_room_does_nothing(mock_redis, game, question
 async def test_question_closes_at_once_when_everyone_already_answered(
         mock_redis, game, questions, events_map
 ):
-    mock_redis.count_answers.return_value = 2
+    mock_redis.all_online_answered.return_value = True
     engine = make_engine(mock_redis, events_map)
 
     with patch.object(quiz_engine_module.asyncio, "wait_for", new_callable=AsyncMock) as wait_for:

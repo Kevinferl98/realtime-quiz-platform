@@ -13,7 +13,6 @@ def mock_redis():
     client = create_autospec(RedisClient, instance=True)
     client.try_start_room.return_value = True
     client.get_online_players.return_value=[Player(player_id="1", name="Player1"), Player(player_id="2", name="Player2")]
-    client.count_answers.return_value=2
     client.remove_presence.return_value = True
     client.get_room.return_value = make_room(RoomStatus.CREATED)
     return client
@@ -128,6 +127,21 @@ async def test_disconnect_after_start_keeps_player_and_score_for_a_reconnect(
     )
 
 @pytest.mark.asyncio
+async def test_disconnect_caused_by_a_server_restart_keeps_the_player_online(
+    room_manager, mock_websocket, mock_connection_manager, mock_redis
+):
+    await room_manager.register_player_ws(mock_websocket, "room_1", "owner-123", "conn-1")
+
+    await room_manager.disconnect("room_1", mock_websocket, is_host=True, server_restart=True)
+
+    assert mock_websocket not in room_manager._sockets
+    mock_connection_manager.remove_connection.assert_awaited_once_with("room_1", mock_websocket)
+    mock_redis.remove_presence.assert_not_awaited()
+    mock_redis.cancel_room_if_not_started.assert_not_awaited()
+    mock_redis.remove_player.assert_not_awaited()
+    mock_redis.publish_room_message.assert_not_awaited()
+
+@pytest.mark.asyncio
 async def test_disconnect_of_a_replaced_connection_changes_nothing(
     room_manager, mock_websocket, mock_redis
 ):
@@ -179,8 +193,7 @@ async def test_handle_answer_submitted_unblocks_when_all_players_answered(room_m
     early_event = asyncio.Event()
     room_manager._answer_events[event_key] = early_event
 
-    room_manager._redis.count_online.return_value = 2
-    room_manager._redis.count_answers.return_value = 2
+    room_manager._redis.all_online_answered.return_value = True
 
     message = {"type": "answer_submitted", "current_question_index": q_idx}
 
@@ -196,8 +209,7 @@ async def test_handle_answer_submitted_does_not_unblock_when_answers_missing(roo
     early_event = asyncio.Event()
     room_manager._answer_events[event_key] = early_event
 
-    room_manager._redis.count_online.return_value = 3
-    room_manager._redis.count_answers.return_value = 2
+    room_manager._redis.all_online_answered.return_value = False
 
     message = {"type": "answer_submitted", "current_question_index": q_idx}
 

@@ -67,6 +67,7 @@ class RoomManager:
         room_id: str,
         websocket: WebSocket,
         is_host: bool = False,
+        server_restart: bool = False,
     ) -> None:
         """Handles connection teardown.
 
@@ -74,11 +75,15 @@ class RoomManager:
         cancels it). Once the game started, players only go offline: they keep their
         place and score so that they can reconnect, e.g. after the replica holding
         their socket crashed.
+
+        A socket closed because this replica is shutting down (server_restart) is
+        handled like a crash: the player stays online and in the room, since they
+        are about to reconnect to another replica.
         """
         session = self._sockets.pop(websocket, None)
         await self._connection_manager.remove_connection(room_id, websocket)
 
-        if not session:
+        if not session or server_restart:
             return
 
         # False if the player never joined, or a newer connection already replaced this one.
@@ -140,11 +145,8 @@ class RoomManager:
 
                 # Unblocks the sleeping local QuizEngine instantly if everyone answered early.
                 event = self._answer_events.get(event_key)
-                if event:
-                    answers_count = await self._redis.count_answers(room_id, q_idx)
-                    players_count = await self._redis.count_online(room_id)
-                    if players_count and answers_count >= players_count:
-                        event.set()
+                if event and await self._redis.all_online_answered(room_id, q_idx):
+                    event.set()
             except ValidationError as e:
                 logger.warning(f"Invalid answer_submitted payload in room {room_id}: {e}")
             return
