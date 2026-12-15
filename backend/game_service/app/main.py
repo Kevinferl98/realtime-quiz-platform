@@ -56,3 +56,8 @@ app.include_router(router)
 app.include_router(router_ws)
 app.add_exception_handler(DomainError, domain_error_handler)
 app.add_exception_handler(Exception, global_exception_handler)
+
+@app.get("/health", include_in_schema=False)
+async def health() -> dict[str, str]:
+    """Liveness probe used by Traefik to stop routing to a dead replica."""
+    return {"status": "ok"}

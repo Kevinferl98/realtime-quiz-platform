@@ -183,6 +183,10 @@ services:
       - "traefik.http.middlewares.game-strip.stripprefix.prefixes=/api"
       - "traefik.http.routers.game.middlewares=game-strip"
       - "traefik.http.services.game.loadbalancer.server.port=8002"
+      # Take a crashed replica out of rotation quickly, so reconnecting players reach a live one.
+      - "traefik.http.services.game.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.game.loadbalancer.healthcheck.interval=2s"
+      - "traefik.http.services.game.loadbalancer.healthcheck.timeout=1s"
       - "traefik.docker.network=backend_net"
     depends_on:
       redis: 

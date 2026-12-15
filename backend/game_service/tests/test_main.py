@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from httpx import ASGITransport, AsyncClient
 
 from app.main import app, lifespan
 
@@ -38,3 +39,12 @@ async def test_lifespan_closes_resources_in_shutdown_order():
         "redis.close",
         "telemetry.shutdown",
     ]
+
+
+@pytest.mark.asyncio
+async def test_health_endpoint_reports_ok():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
