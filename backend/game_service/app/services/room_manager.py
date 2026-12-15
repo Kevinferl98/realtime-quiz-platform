@@ -28,8 +28,9 @@ class RoomManager:
         self._subscribe_task: Optional[asyncio.Task] = None
 
     async def start(self) -> None:
-        """Starts the background distributed Redis Pub/Sub listener service."""
+        """Starts the Redis Pub/Sub listener and the engine failover watchdog."""
         self._subscribe_task = asyncio.create_task(self._listen_redis_pubsub())
+        await self._engines.start()
         logger.info("RoomManager Core Engine started, listening to Pub/Sub")
 
     async def stop(self) -> None:

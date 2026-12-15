@@ -2,6 +2,7 @@ import asyncio
 import pytest
 from unittest.mock import create_autospec, patch
 from app.exception import EngineLeaseLostError
+from app.models.multiplayer import ClaimResult
 from app.schemas.multiplayer import RoomStatus
 from app.services import engine_supervisor as supervisor_module
 from app.services.engine_supervisor import EngineSupervisor
@@ -162,3 +163,72 @@ async def test_cancel_of_an_unknown_room_does_nothing(supervisor, mock_redis):
     await supervisor.cancel("missing")
 
     mock_redis.finish_room.assert_not_awaited()
+
+
+async def test_takes_over_a_room_whose_lease_expired(supervisor, engine_run, mock_redis):
+    engine_run.side_effect = block_forever
+    mock_redis.get_active_rooms.return_value = {ROOM}
+    mock_redis.claim_engine.return_value = ClaimResult.CLAIMED
+
+    await supervisor.take_over_orphaned_rooms()
+
+    token = mock_redis.claim_engine.await_args.args[1]
+    assert supervisor.is_running(ROOM)
+    assert supervisor._tokens[ROOM] == token
+    await asyncio.sleep(0)
+    assert engine_run.await_args.args[0]._resumed is True
+    await supervisor.stop()
+
+
+async def test_does_not_claim_rooms_it_already_runs(supervisor, engine_run, mock_redis):
+    engine_run.side_effect = block_forever
+    supervisor.launch(ROOM, TOKEN)
+    mock_redis.get_active_rooms.return_value = {ROOM}
+
+    await supervisor.take_over_orphaned_rooms()
+
+    mock_redis.claim_engine.assert_not_awaited()
+    await supervisor.stop()
+
+
+async def test_leaves_rooms_with_a_live_owner_alone(supervisor, mock_redis):
+    mock_redis.get_active_rooms.return_value = {ROOM}
+    mock_redis.claim_engine.return_value = ClaimResult.NOT_CLAIMED
+
+    await supervisor.take_over_orphaned_rooms()
+
+    assert not supervisor.is_running(ROOM)
+    mock_redis.publish_room_message.assert_not_awaited()
+
+
+@pytest.mark.parametrize("result", [ClaimResult.ABORTED_FAILURES, ClaimResult.ABORTED_STALE])
+async def test_notifies_players_when_the_game_is_aborted(supervisor, mock_redis, result):
+    mock_redis.get_active_rooms.return_value = {ROOM}
+    mock_redis.claim_engine.return_value = result
+
+    await supervisor.take_over_orphaned_rooms()
+
+    assert not supervisor.is_running(ROOM)
+    mock_redis.publish_room_message.assert_awaited_once_with(
+        ROOM,
+        {
+            "type": "room_cancelled",
+            "code": "GAME_ABORTED",
+            "message": "The game was interrupted by a server error.",
+        },
+    )
+
+
+async def test_watchdog_polls_until_stopped_and_survives_errors(supervisor, mock_redis):
+    mock_redis.get_active_rooms.side_effect = [ConnectionError("down"), set(), set(), set()]
+
+    with patch.object(supervisor_module.config, "FAILOVER_POLL_INTERVAL", 0.001):
+        await supervisor.start()
+        for _ in range(50):
+            await asyncio.sleep(0.002)
+            if mock_redis.get_active_rooms.await_count >= 2:
+                break
+        await supervisor.stop()
+
+    assert mock_redis.get_active_rooms.await_count >= 2
+    assert supervisor._watchdog_task is None

@@ -1,13 +1,16 @@
 import asyncio
+import random
 import uuid
 from contextlib import suppress
 from typing import Dict
 from my_observability import get_logger
 from app.core.config import config
 from app.exception import EngineLeaseLostError
+from app.models.multiplayer import ClaimResult
 from app.schemas.multiplayer import RoomStatus
 from app.services.quiz_engine import QuizEngine
 from app.services.redis.redis_client import RedisClient
+from app.schemas.websocket_messages import RoomCancelledMessage
 
 logger = get_logger(__name__)
 
@@ -17,12 +20,19 @@ class EngineSupervisor:
 
     An engine only runs while its lease is held: a heartbeat renews it, and the
     engine is cancelled as soon as a renewal shows that another replica owns it.
+    A watchdog on every replica claims the rooms whose lease expired (their owner
+    crashed or was stopped) and resumes their engine.
     """
     def __init__(self, redis_client: RedisClient, events_map: Dict[str, asyncio.Event]) -> None:
         self._redis = redis_client
         self._events_map = events_map
         self._tasks: Dict[str, asyncio.Task] = {}
         self._tokens: Dict[str, str] = {}
+        self._watchdog_task: asyncio.Task | None = None
+
+    async def start(self) -> None:
+        """Starts watching for orphaned games to take over."""
+        self._watchdog_task = asyncio.create_task(self._watchdog())
 
     @staticmethod
     def new_token() -> str:
@@ -57,6 +67,12 @@ class EngineSupervisor:
 
     async def stop(self) -> None:
         """Stops every local engine and releases its lease so another replica takes over."""
+        if self._watchdog_task:
+            self._watchdog_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await self._watchdog_task
+            self._watchdog_task = None
+
         # Snapshot the tokens first: finished engines drop their own bookkeeping.
         rooms = [(room_id, task, self._tokens.get(room_id)) for room_id, task in self._tasks.items()]
         for _, task, _ in rooms:
@@ -72,6 +88,39 @@ class EngineSupervisor:
 
         self._tasks.clear()
         self._tokens.clear()
+
+    async def take_over_orphaned_rooms(self) -> None:
+        """Claims every started room whose engine lease expired and resumes its game."""
+        for room_id in await self._redis.get_active_rooms():
+            if self.is_running(room_id):
+                continue
+
+            token = self.new_token()
+            result = await self._redis.claim_engine(room_id, token)
+
+            if result == ClaimResult.CLAIMED:
+                logger.info("engine_takeover", room_id=room_id, instance=config.INSTANCE_ID)
+                self.launch(room_id, token, resumed=True)
+            elif result in (ClaimResult.ABORTED_FAILURES, ClaimResult.ABORTED_STALE):
+                logger.error("Game aborted, its engine cannot be resumed", room_id=room_id, reason=result.name)
+                await self._redis.publish_room_message(
+                    room_id,
+                    RoomCancelledMessage(
+                        code="GAME_ABORTED",
+                        message="The game was interrupted by a server error.",
+                    ).model_dump(),
+                )
+
+    async def _watchdog(self) -> None:
+        while True:
+            # Jitter keeps replicas from claiming in lockstep.
+            await asyncio.sleep(config.FAILOVER_POLL_INTERVAL * random.uniform(0.75, 1.25))
+            try:
+                await self.take_over_orphaned_rooms()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning("Failover check failed", error=str(e))
 
     async def _run(self, room_id: str, token: str, resumed: bool) -> None:
         engine_task = asyncio.current_task()
