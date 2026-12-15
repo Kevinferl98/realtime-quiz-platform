@@ -23,6 +23,26 @@ class RedisKeys:
         return f"{RedisKeys.room(room_id)}:answers:{question_index}"
 
     @staticmethod
+    def engine(room_id: str) -> str:
+        """Lease held by the replica running the room's quiz engine (value = owner token)."""
+        return f"{RedisKeys.room(room_id)}:engine"
+
+    @staticmethod
+    def online(room_id: str) -> str:
+        """Hash of connected players: player_id -> id of their current connection."""
+        return f"{RedisKeys.room(room_id)}:online"
+
+    @staticmethod
+    def resume_tokens(room_id: str) -> str:
+        """Hash of guest resume tokens: sha256(token) -> player_id."""
+        return f"{RedisKeys.room(room_id)}:resume"
+
+    @staticmethod
+    def active_rooms() -> str:
+        """Set of started rooms whose engine must be kept alive by some replica."""
+        return "rooms:active"
+
+    @staticmethod
     def room_channel(room_id: str) -> str:
         return f"{RedisKeys.CHANNEL_PREFIX}{room_id}"
 

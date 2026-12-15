@@ -29,3 +29,9 @@ class CreateRoomError(DomainError):
             title="Room creation error",
             detail=detail
         )
+
+class EngineLeaseLostError(Exception):
+    """Raised when a fenced engine write fails because another replica owns the room's engine."""
+    def __init__(self, room_id: str):
+        super().__init__(f"Engine lease lost for room {room_id}")
+        self.room_id = room_id
