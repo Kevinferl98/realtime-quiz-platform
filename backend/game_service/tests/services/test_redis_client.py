@@ -157,15 +157,6 @@ async def test_get_players_returns_empty_list_when_room_has_no_players(redis_cli
     assert players == []
 
 @pytest.mark.asyncio
-async def test_count_players_excludes_internal_room_marker(redis_client):
-    redis_client.redis.hlen.return_value = 3
-
-    result = await redis_client.count_players("123")
-
-    assert result == 2
-    redis_client.redis.hlen.assert_called_once_with("room:123:players")
-
-@pytest.mark.asyncio
 async def test_remove_player(redis_client, redis_pipeline):
     await redis_client.remove_player(
         room_id="123",

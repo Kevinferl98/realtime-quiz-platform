@@ -12,9 +12,20 @@ from app.schemas.multiplayer import Room, RoomStatus
 def mock_redis():
     client = create_autospec(RedisClient, instance=True)
     client.try_start_room.return_value = True
-    client.get_players.return_value=[Player(player_id="1", name="Player1"), Player(player_id="2", name="Player2")]
+    client.get_online_players.return_value=[Player(player_id="1", name="Player1"), Player(player_id="2", name="Player2")]
     client.count_answers.return_value=2
+    client.remove_presence.return_value = True
+    client.get_room.return_value = make_room(RoomStatus.CREATED)
     return client
+
+def make_room(status: RoomStatus) -> Room:
+    return Room(
+        room_id="room_1",
+        owner_id="owner-123",
+        quiz_id="quiz-1",
+        current_question_index=0,
+        status=status,
+    )
 
 @pytest.fixture
 def mock_websocket():
@@ -59,18 +70,20 @@ async def test_connect_delegates_to_connection_manager(room_manager, mock_websoc
 
 @pytest.mark.asyncio
 async def test_register_player_ws_maps_socket_to_player(room_manager, mock_websocket):
-    await room_manager.register_player_ws(mock_websocket, "player_abc")
+    await room_manager.register_player_ws(mock_websocket, "room_1", "player_abc", "conn-1")
 
-    assert room_manager._ws_to_player[mock_websocket] == "player_abc"
+    session = room_manager._sockets[mock_websocket]
+    assert (session.room_id, session.player_id, session.connection_id) == ("room_1", "player_abc", "conn-1")
 
 @pytest.mark.asyncio
-async def test_disconnect_player_updates_state_and_notifies(room_manager, mock_websocket, mock_connection_manager, mock_redis):
-    await room_manager.register_player_ws(mock_websocket, "player_123")
+async def test_disconnect_in_lobby_removes_player_and_notifies(room_manager, mock_websocket, mock_connection_manager, mock_redis):
+    await room_manager.register_player_ws(mock_websocket, "room_1", "player_123", "conn-1")
 
     await room_manager.disconnect("room_1", mock_websocket)
 
-    assert mock_websocket not in room_manager._ws_to_player
+    assert mock_websocket not in room_manager._sockets
     mock_connection_manager.remove_connection.assert_awaited_once_with("room_1", mock_websocket)
+    mock_redis.remove_presence.assert_awaited_once_with("room_1", "player_123", "conn-1")
     mock_redis.remove_player.assert_awaited_once_with("room_1", "player_123")
     mock_redis.publish_room_message.assert_awaited_once_with(
         "room_1",
@@ -81,15 +94,8 @@ async def test_disconnect_player_updates_state_and_notifies(room_manager, mock_w
 async def test_disconnect_owner_before_start_cancels_room_and_notifies(
     room_manager, mock_websocket, mock_connection_manager, mock_redis
 ):
-    mock_redis.get_room.return_value = Room(
-        room_id="room_1",
-        owner_id="owner-123",
-        quiz_id="quiz-1",
-        current_question_index=0,
-        status=RoomStatus.CREATED,
-    )
     mock_redis.cancel_room_if_not_started.return_value = True
-    await room_manager.register_player_ws(mock_websocket, "owner-123")
+    await room_manager.register_player_ws(mock_websocket, "room_1", "owner-123", "conn-1")
 
     await room_manager.disconnect("room_1", mock_websocket, is_host=True)
 
@@ -105,23 +111,34 @@ async def test_disconnect_owner_before_start_cancels_room_and_notifies(
     mock_redis.remove_player.assert_not_awaited()
 
 @pytest.mark.asyncio
-async def test_disconnect_owner_after_start_does_not_cancel_room(
+async def test_disconnect_after_start_keeps_player_and_score_for_a_reconnect(
     room_manager, mock_websocket, mock_redis
 ):
-    mock_redis.get_room.return_value = Room(
-        room_id="room_1",
-        owner_id="owner-123",
-        quiz_id="quiz-1",
-        current_question_index=0,
-        status=RoomStatus.STARTED,
-    )
-    mock_redis.cancel_room_if_not_started.return_value = False
-    await room_manager.register_player_ws(mock_websocket, "owner-123")
+    mock_redis.get_room.return_value = make_room(RoomStatus.STARTED)
+    await room_manager.register_player_ws(mock_websocket, "room_1", "owner-123", "conn-1")
 
     await room_manager.disconnect("room_1", mock_websocket, is_host=True)
 
-    mock_redis.cancel_room_if_not_started.assert_awaited_once_with("room_1", "owner-123")
-    mock_redis.remove_player.assert_awaited_once_with("room_1", "owner-123")
+    mock_redis.remove_presence.assert_awaited_once_with("room_1", "owner-123", "conn-1")
+    mock_redis.cancel_room_if_not_started.assert_not_awaited()
+    mock_redis.remove_player.assert_not_awaited()
+    mock_redis.publish_room_message.assert_awaited_once_with(
+        "room_1",
+        {"type": "player_left", "players": ["Player1", "Player2"]},
+    )
+
+@pytest.mark.asyncio
+async def test_disconnect_of_a_replaced_connection_changes_nothing(
+    room_manager, mock_websocket, mock_redis
+):
+    mock_redis.remove_presence.return_value = False
+    await room_manager.register_player_ws(mock_websocket, "room_1", "owner-123", "old-conn")
+
+    await room_manager.disconnect("room_1", mock_websocket, is_host=True)
+
+    mock_redis.cancel_room_if_not_started.assert_not_awaited()
+    mock_redis.remove_player.assert_not_awaited()
+    mock_redis.publish_room_message.assert_not_awaited()
 
 @pytest.mark.asyncio
 async def test_disconnect_without_registered_player_does_not_touch_redis_player_state(
@@ -129,24 +146,9 @@ async def test_disconnect_without_registered_player_does_not_touch_redis_player_
 ):
     await room_manager.disconnect("room_1", mock_websocket)
 
+    mock_redis.remove_presence.assert_not_awaited()
     mock_redis.remove_player.assert_not_awaited()
     mock_redis.publish_room_message.assert_not_awaited()
-
-@pytest.mark.asyncio
-async def test_disconnect_empty_room_triggers_cleanup(
-        room_manager,
-        mock_websocket,
-        mock_redis
-):
-    mock_redis.get_players.return_value = []
-    room_manager._cleanup_room_resources = AsyncMock()
-
-    await room_manager.register_player_ws(mock_websocket, "player-123")
-    await room_manager.disconnect("room_empty", mock_websocket)
-
-    mock_redis.remove_player.assert_awaited_once_with("room_empty", "player-123")
-    mock_redis.get_players.assert_awaited_once_with("room_empty")
-    room_manager._cleanup_room_resources.assert_awaited_once_with("room_empty")
 
 @pytest.mark.asyncio
 async def test_start_quiz_does_not_start_when_room_cannot_be_transitioned(room_manager):
@@ -170,14 +172,6 @@ async def test_start_quiz_success_launches_engine_with_the_lease_token(room_mana
     room_manager._engines.launch.assert_called_once_with("room_1", token)
 
 @pytest.mark.asyncio
-async def test_cleanup_room_resources_cancels_the_engine(room_manager):
-    room_manager._engines.cancel = AsyncMock()
-
-    await room_manager._cleanup_room_resources("room_4")
-
-    room_manager._engines.cancel.assert_awaited_once_with("room_4")
-
-@pytest.mark.asyncio
 async def test_handle_answer_submitted_unblocks_when_all_players_answered(room_manager):
     room_id = "room_99"
     q_idx = 3
@@ -185,7 +179,7 @@ async def test_handle_answer_submitted_unblocks_when_all_players_answered(room_m
     early_event = asyncio.Event()
     room_manager._answer_events[event_key] = early_event
 
-    room_manager._redis.count_players.return_value = 2
+    room_manager._redis.count_online.return_value = 2
     room_manager._redis.count_answers.return_value = 2
 
     message = {"type": "answer_submitted", "current_question_index": q_idx}
@@ -202,7 +196,7 @@ async def test_handle_answer_submitted_does_not_unblock_when_answers_missing(roo
     early_event = asyncio.Event()
     room_manager._answer_events[event_key] = early_event
 
-    room_manager._redis.count_players.return_value = 3
+    room_manager._redis.count_online.return_value = 3
     room_manager._redis.count_answers.return_value = 2
 
     message = {"type": "answer_submitted", "current_question_index": q_idx}
@@ -221,3 +215,34 @@ async def test_handle_pubsub_disconnects_stale_sockets(room_manager, mock_websoc
     await room_manager._handle_inbound_pubsub_msg(room_id, message)
 
     room_manager.disconnect.assert_awaited_once_with(room_id, mock_websocket)
+
+@pytest.mark.asyncio
+async def test_session_replaced_closes_only_the_older_local_sockets(room_manager):
+    old_ws, new_ws, other_ws = (MagicMock(spec=WebSocket) for _ in range(3))
+    for ws in (old_ws, new_ws, other_ws):
+        ws.send_json = AsyncMock()
+        ws.close = AsyncMock()
+    await room_manager.register_player_ws(old_ws, "room_1", "p1", "old")
+    await room_manager.register_player_ws(new_ws, "room_1", "p1", "new")
+    await room_manager.register_player_ws(other_ws, "room_1", "p2", "other")
+
+    await room_manager._handle_inbound_pubsub_msg(
+        "room_1",
+        {"type": "session_replaced", "player_id": "p1", "connection_id": "new"},
+    )
+
+    old_ws.send_json.assert_awaited_once_with({
+        "type": "error",
+        "code": "SESSION_REPLACED",
+        "message": "You connected to this room from another tab or device",
+    })
+    old_ws.close.assert_awaited_once()
+    new_ws.close.assert_not_awaited()
+    other_ws.close.assert_not_awaited()
+    room_manager._connection_manager.broadcast_to_room.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_invalid_session_replaced_payload_is_ignored(room_manager):
+    await room_manager._handle_inbound_pubsub_msg("room_1", {"type": "session_replaced"})
+
+    room_manager._connection_manager.broadcast_to_room.assert_not_awaited()

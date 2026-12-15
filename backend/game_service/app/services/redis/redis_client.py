@@ -1,4 +1,5 @@
 import redis.asyncio as redis
+import hashlib
 import json
 from pathlib import Path
 from app.schemas.multiplayer import Room, RoomAnswer, Question, RoomStatus, EnginePhase
@@ -33,6 +34,8 @@ class RedisClient:
         self._advance_phase_script = self._load_script("advance_phase.lua")
         self._apply_scores_script = self._load_script("apply_scores.lua")
         self._finish_room_script = self._load_script("finish_room.lua")
+        self._set_presence_script = self._load_script("set_presence.lua")
+        self._remove_presence_script = self._load_script("remove_presence.lua")
 
     async def close(self) -> None:
         """Close the Redis client and its owned connection pool."""
@@ -152,12 +155,6 @@ class RedisClient:
             for player_id, name in players.items()
             if player_id != INTERNAL_PLAYER_ID
         ]
-
-    async def count_players(self, room_id: str) -> int:
-        return max(
-            0,
-            await self.redis.hlen(RedisKeys.players(room_id)) - 1,
-        )
 
     async def save_answer(
             self,
@@ -339,6 +336,61 @@ class RedisClient:
         if isinstance(result, int) and result == -1:
             raise EngineLeaseLostError(room_id)
         return float(result)
+
+    async def is_player(self, room_id: str, player_id: str) -> bool:
+        if player_id == INTERNAL_PLAYER_ID:
+            return False
+        return bool(await self.redis.hexists(RedisKeys.players(room_id), player_id))
+
+    async def get_player_name(self, room_id: str, player_id: str) -> str | None:
+        if player_id == INTERNAL_PLAYER_ID:
+            return None
+        return await self.redis.hget(RedisKeys.players(room_id), player_id)
+
+    async def set_presence(self, room_id: str, player_id: str, connection_id: str) -> str | None:
+        """Makes connection_id the player's current connection. Returns the one it replaced."""
+        previous = await self._set_presence_script(
+            keys=[RedisKeys.online(room_id), RedisKeys.room(room_id)],
+            args=[player_id, connection_id],
+        )
+        return previous or None
+
+    async def remove_presence(self, room_id: str, player_id: str, connection_id: str) -> bool:
+        """Marks the player offline if connection_id is still their current connection."""
+        result = await self._remove_presence_script(
+            keys=[RedisKeys.online(room_id)],
+            args=[player_id, connection_id],
+        )
+        return bool(result)
+
+    async def count_online(self, room_id: str) -> int:
+        return await self.redis.hlen(RedisKeys.online(room_id))
+
+    async def get_online_players(self, room_id: str) -> list[Player]:
+        online = set(await self.redis.hkeys(RedisKeys.online(room_id)))
+        return [
+            player for player in await self.get_players(room_id)
+            if player.player_id in online
+        ]
+
+    async def save_resume_token(self, room_id: str, token: str, player_id: str) -> None:
+        """Stores a guest's resume token (hashed) so they can reclaim their player after a disconnect."""
+        key = RedisKeys.resume_tokens(room_id)
+        await self.redis.hset(key, self._hash_token(token), player_id)
+        ttl = await self.redis.ttl(RedisKeys.room(room_id))
+        if ttl > 0:
+            await self.redis.expire(key, ttl)
+
+    async def resolve_resume_token(self, room_id: str, token: str) -> str | None:
+        return await self.redis.hget(RedisKeys.resume_tokens(room_id), self._hash_token(token))
+
+    async def get_player_answer(self, room_id: str, question_index: int, player_id: str) -> str | None:
+        raw = await self.redis.hget(RedisKeys.answers(room_id, question_index), player_id)
+        return RoomAnswer.model_validate_json(raw).answer if raw else None
+
+    @staticmethod
+    def _hash_token(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
 
     async def publish_room_message(
             self,

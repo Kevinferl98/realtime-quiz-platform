@@ -3,7 +3,6 @@ import pytest
 from unittest.mock import create_autospec, patch
 from app.exception import EngineLeaseLostError
 from app.models.multiplayer import ClaimResult
-from app.schemas.multiplayer import RoomStatus
 from app.services import engine_supervisor as supervisor_module
 from app.services.engine_supervisor import EngineSupervisor
 from app.services.redis.redis_client import RedisClient
@@ -146,23 +145,6 @@ async def test_stop_releases_leases_without_ending_the_games(supervisor, engine_
     mock_redis.release_engine.assert_any_await("room_2", "replica:2")
     mock_redis.finish_room.assert_not_awaited()
     assert not supervisor.is_running(ROOM)
-
-
-async def test_cancel_ends_the_game_as_cancelled(supervisor, engine_run, mock_redis):
-    engine_run.side_effect = block_forever
-    supervisor.launch(ROOM, TOKEN)
-    await asyncio.sleep(0)
-
-    await supervisor.cancel(ROOM)
-
-    mock_redis.finish_room.assert_awaited_once_with(ROOM, TOKEN, RoomStatus.CANCELLED)
-    assert not supervisor.is_running(ROOM)
-
-
-async def test_cancel_of_an_unknown_room_does_nothing(supervisor, mock_redis):
-    await supervisor.cancel("missing")
-
-    mock_redis.finish_room.assert_not_awaited()
 
 
 async def test_takes_over_a_room_whose_lease_expired(supervisor, engine_run, mock_redis):

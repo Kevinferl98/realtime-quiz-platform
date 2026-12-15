@@ -18,6 +18,9 @@ QUESTION_DURATION = 15
 LEADERBOARD_DURATION = 8
 ANSWER_REVEAL_DURATION = 4
 
+# A game nobody is connected to anymore is cancelled after this many seconds.
+EMPTY_ROOM_GRACE = 30
+
 MAX_POINTS = 1000
 MIN_POINTS = 200
 
@@ -43,6 +46,7 @@ class QuizEngine:
         self._events_map = events_map
         self._token = token
         self._resumed = resumed
+        self._empty_since: float | None = None
 
     async def run(self) -> None:
         """Runs (or resumes) the game until it ends. Raises EngineLeaseLostError if fenced out."""
@@ -74,6 +78,11 @@ class QuizEngine:
         """Performs the next transition of the game. Returns False once the game is over."""
         state = await self._redis.get_room_state(self.room_id)
         if state is None or state.status != RoomStatus.STARTED:
+            return False
+
+        if await self._room_abandoned():
+            logger.info("Cancelling quiz, no player is connected anymore", room_id=self.room_id)
+            await self._redis.finish_room(self.room_id, self._token, RoomStatus.CANCELLED)
             return False
 
         index = state.current_question_index
@@ -171,8 +180,23 @@ class QuizEngine:
         finally:
             self._events_map.pop(event_key, None)
 
+    async def _room_abandoned(self) -> bool:
+        """True once no player has been connected for EMPTY_ROOM_GRACE seconds.
+
+        Checked by the engine itself because players may be connected to any replica.
+        The grace period leaves time to reconnect after a replica crash.
+        """
+        if await self._redis.count_online(self.room_id) > 0:
+            self._empty_since = None
+            return False
+
+        now = asyncio.get_running_loop().time()
+        if self._empty_since is None:
+            self._empty_since = now
+        return now - self._empty_since >= EMPTY_ROOM_GRACE
+
     async def _everyone_answered(self, index: int) -> bool:
-        players = await self._redis.count_players(self.room_id)
+        players = await self._redis.count_online(self.room_id)
         if not players:
             return False
         return await self._redis.count_answers(self.room_id, index) >= players

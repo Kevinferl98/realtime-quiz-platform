@@ -7,7 +7,6 @@ from my_observability import get_logger
 from app.core.config import config
 from app.exception import EngineLeaseLostError
 from app.models.multiplayer import ClaimResult
-from app.schemas.multiplayer import RoomStatus
 from app.services.quiz_engine import QuizEngine
 from app.services.redis.redis_client import RedisClient
 from app.schemas.websocket_messages import RoomCancelledMessage
@@ -50,20 +49,6 @@ class EngineSupervisor:
 
         self._tokens[room_id] = token
         self._tasks[room_id] = asyncio.create_task(self._run(room_id, token, resumed))
-
-    async def cancel(self, room_id: str) -> None:
-        """Stops a room's engine and ends its game as CANCELLED."""
-        token = self._tokens.get(room_id)
-        task = self._tasks.get(room_id)
-        if not task or not token:
-            return
-
-        task.cancel()
-        with suppress(asyncio.CancelledError):
-            await task
-
-        with suppress(EngineLeaseLostError):
-            await self._redis.finish_room(room_id, token, RoomStatus.CANCELLED)
 
     async def stop(self) -> None:
         """Stops every local engine and releases its lease so another replica takes over."""

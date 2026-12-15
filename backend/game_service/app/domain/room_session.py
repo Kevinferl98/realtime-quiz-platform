@@ -9,8 +9,11 @@ class RoomSession:
         username: Optional[str] = None,
         user_payload: Optional[AccessTokenPayload] = None,
         joined: bool = False,
+        connection_id: str = "",
     ):
         self.player_id = player_id
+        # Identifies this socket: a newer connection of the same player replaces it.
+        self.connection_id = connection_id
         self.username = username
         self.role = role
         self.user_payload = user_payload
@@ -30,6 +33,11 @@ class RoomSession:
         return not self.is_authenticated
     
     def set_username(self, username: str) -> None:
+        self.username = username
+
+    def adopt_player(self, player_id: str, username: str) -> None:
+        """Takes over the identity of a player who reconnects with a resume token."""
+        self.player_id = player_id
         self.username = username
 
     def mark_joined(self) -> None:

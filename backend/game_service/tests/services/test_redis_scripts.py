@@ -189,3 +189,55 @@ async def test_save_answer_rejects_answers_after_the_deadline(client):
 
 async def test_get_room_state_of_a_missing_room(client):
     assert await client.get_room_state("missing") is None
+
+
+async def test_presence_newest_connection_wins(client):
+    assert await client.set_presence(ROOM, "p1", "conn-1") is None
+    assert await client.set_presence(ROOM, "p1", "conn-2") == "conn-1"
+    assert await client.redis.ttl(RedisKeys.online(ROOM)) > 0
+
+    # The replaced socket closing must not take the player offline.
+    assert await client.remove_presence(ROOM, "p1", "conn-1") is False
+    assert await client.count_online(ROOM) == 1
+
+    assert await client.remove_presence(ROOM, "p1", "conn-2") is True
+    assert await client.count_online(ROOM) == 0
+
+
+async def test_online_players_are_roster_players_with_a_connection(client):
+    await client.redis.hset(RedisKeys.players(ROOM), mapping={"p1": "John", "p2": "Jane"})
+    await client.set_presence(ROOM, "p2", "conn")
+
+    assert [p.player_id for p in await client.get_online_players(ROOM)] == ["p2"]
+    assert await client.is_player(ROOM, "p1") is True
+    assert await client.is_player(ROOM, "ghost") is False
+    assert await client.is_player(ROOM, "__room_meta__") is False
+    assert await client.get_player_name(ROOM, "p1") == "John"
+    assert await client.get_player_name(ROOM, "__room_meta__") is None
+
+
+async def test_resume_tokens_are_stored_hashed(client):
+    await client.save_resume_token(ROOM, "secret-token", "guest-1")
+
+    stored = await client.redis.hgetall(RedisKeys.resume_tokens(ROOM))
+    assert "secret-token" not in stored
+    assert list(stored.values()) == ["guest-1"]
+    assert await client.redis.ttl(RedisKeys.resume_tokens(ROOM)) > 0
+    assert await client.resolve_resume_token(ROOM, "secret-token") == "guest-1"
+    assert await client.resolve_resume_token(ROOM, "wrong") is None
+
+
+async def test_player_answer_survives_until_the_next_question(client):
+    await start(client)
+    await client.redis.hset(RedisKeys.players(ROOM), "p1", "John")
+    await client.advance_phase(ROOM, TOKEN, EnginePhase.QUESTION_OPEN, 0, 15)
+    await client.save_answer(ROOM, 0, "p1", "B")
+    await client.get_answers(ROOM, 0)
+    await client.apply_scores(ROOM, TOKEN, 0, {}, 4)
+
+    assert await client.get_player_answer(ROOM, 0, "p1") == "B"
+    assert await client.get_player_answer(ROOM, 0, "p2") is None
+
+    await client.advance_phase(ROOM, TOKEN, EnginePhase.QUESTION_OPEN, 1, 15)
+
+    assert await client.get_player_answer(ROOM, 0, "p1") is None

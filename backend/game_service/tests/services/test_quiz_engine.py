@@ -6,6 +6,7 @@ from app.models.multiplayer import LeaderboardEntry, RoomState
 from app.services import quiz_engine as quiz_engine_module
 from app.services.quiz_engine import (
     QuizEngine,
+    EMPTY_ROOM_GRACE,
     QUESTION_DURATION,
     ANSWER_REVEAL_DURATION,
     LEADERBOARD_DURATION,
@@ -57,7 +58,7 @@ def mock_redis():
     redis.get_question_start_timestamp.return_value = NOW
     redis.get_answers.return_value = {}
     redis.get_leaderboard.return_value = []
-    redis.count_players.return_value = 2
+    redis.count_online.return_value = 2
     redis.count_answers.return_value = 0
     return redis
 
@@ -279,3 +280,34 @@ async def test_leaderboard_lists_top_players(mock_redis, events_map):
             "show_for": LEADERBOARD_DURATION,
         },
     )
+
+
+async def test_game_is_cancelled_once_nobody_is_connected_for_the_grace_period(
+        mock_redis, game, questions, events_map
+):
+    mock_redis.count_online.return_value = 0
+    engine = make_engine(mock_redis, events_map)
+    loop_time = [100.0]
+
+    with patch.object(asyncio.get_running_loop(), "time", side_effect=lambda: loop_time[0]):
+        assert await engine._step(questions) is True
+        loop_time[0] += EMPTY_ROOM_GRACE
+        assert await engine._step(questions) is False
+
+    assert game.state.status == RoomStatus.CANCELLED
+
+
+async def test_reconnecting_players_reset_the_empty_room_timer(mock_redis, game, questions, events_map):
+    engine = make_engine(mock_redis, events_map)
+    loop_time = [100.0]
+
+    with patch.object(asyncio.get_running_loop(), "time", side_effect=lambda: loop_time[0]):
+        mock_redis.count_online.return_value = 0
+        await engine._step(questions)
+        mock_redis.count_online.return_value = 1
+        await engine._step(questions)
+        loop_time[0] += EMPTY_ROOM_GRACE
+        mock_redis.count_online.return_value = 0
+        assert await engine._step(questions) is True
+
+    assert game.state.status == RoomStatus.STARTED
