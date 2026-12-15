@@ -5,7 +5,7 @@ from fastapi import WebSocket
 from pydantic import ValidationError
 from app.services.redis.redis_client import RedisClient
 from app.services.connection_manager import ConnectionManager
-from app.services.quiz_engine import QuizEngine
+from app.services.engine_supervisor import EngineSupervisor
 from my_observability import get_logger
 from app.schemas.websocket_messages import (
     PlayerLeftMessage,
@@ -21,9 +21,9 @@ class RoomManager:
         self._redis = redis_client
         self._connection_manager = connection_manager
 
-        self._quiz_tasks: Dict[str, asyncio.Task] = {}
         self._ws_to_player: Dict[WebSocket, str] = {}
         self._answer_events: Dict[str, asyncio.Event] = {}
+        self._engines = EngineSupervisor(redis_client, self._answer_events)
 
         self._subscribe_task: Optional[asyncio.Task] = None
 
@@ -33,21 +33,15 @@ class RoomManager:
         logger.info("RoomManager Core Engine started, listening to Pub/Sub")
 
     async def stop(self) -> None:
-        """Cancels all active quiz loops and background subscription listeners."""
+        """Stops the Pub/Sub listener and hands the local engines over to other replicas."""
 
         if self._subscribe_task:
             self._subscribe_task.cancel()
             with suppress(asyncio.CancelledError):
                 await self._subscribe_task
 
-        # Cancel all running quizzes to ensure clean worker shutdown without memory leaks.
-        tasks = list(self._quiz_tasks.values())
-        for task in tasks:
-            task.cancel()
-        for task in tasks:
-            with suppress(asyncio.CancelledError):
-                await task
-        self._quiz_tasks.clear()
+        # Release engine leases without ending the games: another replica resumes them.
+        await self._engines.stop()
 
         logger.info("RoomManager terminated successfully")
 
@@ -102,30 +96,18 @@ class RoomManager:
         self._ws_to_player[websocket] = player_id
 
     async def start_quiz(self, room_id: str) -> None:
-        """Atomically starts the room and spawns its background game loop."""
-        started = await self._redis.try_start_room(room_id)
+        """Atomically starts the room, taking its engine lease, and runs the game loop."""
+        token = self._engines.new_token()
+        started = await self._redis.try_start_room(room_id, token)
         if not started:
             logger.warning("Room already started or not found", room_id=room_id)
             return
 
-        engine = QuizEngine(room_id, self._redis, self._answer_events)
-        task = asyncio.create_task(self._wrapped_quiz_runner(room_id, engine))
-        self._quiz_tasks[room_id] = task
-
-    async def _wrapped_quiz_runner(self, room_id: str, engine: QuizEngine) -> None:
-        """Safely executes the quiz lifecycle and removes the task on termination."""
-        try:
-            await engine.run_lifecycle()
-        finally:
-            self._quiz_tasks.pop(room_id, None)
+        self._engines.launch(room_id, token)
 
     async def _cleanup_room_resources(self, room_id: str) -> None:
-        """Forcefully halts and unregisters game loops linked to a dead room ID."""
-        task = self._quiz_tasks.pop(room_id, None)
-        if task:
-            task.cancel()
-            with suppress(asyncio.CancelledError):
-                await task
+        """Cancels the game of a room that became empty, if this replica runs its engine."""
+        await self._engines.cancel(room_id)
         logger.info("Room resources and tasks released (empty room)", room_id=room_id)
 
     async def _listen_redis_pubsub(self) -> None:

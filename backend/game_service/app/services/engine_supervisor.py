@@ -1,0 +1,118 @@
+import asyncio
+import uuid
+from contextlib import suppress
+from typing import Dict
+from my_observability import get_logger
+from app.core.config import config
+from app.exception import EngineLeaseLostError
+from app.schemas.multiplayer import RoomStatus
+from app.services.quiz_engine import QuizEngine
+from app.services.redis.redis_client import RedisClient
+
+logger = get_logger(__name__)
+
+
+class EngineSupervisor:
+    """Runs the quiz engines owned by this replica and keeps their Redis leases alive.
+
+    An engine only runs while its lease is held: a heartbeat renews it, and the
+    engine is cancelled as soon as a renewal shows that another replica owns it.
+    """
+    def __init__(self, redis_client: RedisClient, events_map: Dict[str, asyncio.Event]) -> None:
+        self._redis = redis_client
+        self._events_map = events_map
+        self._tasks: Dict[str, asyncio.Task] = {}
+        self._tokens: Dict[str, str] = {}
+
+    @staticmethod
+    def new_token() -> str:
+        """Lease token that identifies this replica and this particular engine run."""
+        return f"{config.INSTANCE_ID}:{uuid.uuid4().hex}"
+
+    def is_running(self, room_id: str) -> bool:
+        return room_id in self._tasks
+
+    def launch(self, room_id: str, token: str, resumed: bool = False) -> None:
+        """Starts the engine of a room whose lease is held with the given token."""
+        if room_id in self._tasks:
+            logger.warning("Engine already running on this replica", room_id=room_id)
+            return
+
+        self._tokens[room_id] = token
+        self._tasks[room_id] = asyncio.create_task(self._run(room_id, token, resumed))
+
+    async def cancel(self, room_id: str) -> None:
+        """Stops a room's engine and ends its game as CANCELLED."""
+        token = self._tokens.get(room_id)
+        task = self._tasks.get(room_id)
+        if not task or not token:
+            return
+
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+        with suppress(EngineLeaseLostError):
+            await self._redis.finish_room(room_id, token, RoomStatus.CANCELLED)
+
+    async def stop(self) -> None:
+        """Stops every local engine and releases its lease so another replica takes over."""
+        # Snapshot the tokens first: finished engines drop their own bookkeeping.
+        rooms = [(room_id, task, self._tokens.get(room_id)) for room_id, task in self._tasks.items()]
+        for _, task, _ in rooms:
+            task.cancel()
+        for _, task, _ in rooms:
+            with suppress(asyncio.CancelledError):
+                await task
+
+        for room_id, _, token in rooms:
+            if token:
+                with suppress(Exception):
+                    await self._redis.release_engine(room_id, token)
+
+        self._tasks.clear()
+        self._tokens.clear()
+
+    async def _run(self, room_id: str, token: str, resumed: bool) -> None:
+        engine_task = asyncio.current_task()
+        heartbeat = asyncio.create_task(self._heartbeat(room_id, token, engine_task))
+        failed = False
+        try:
+            await QuizEngine(room_id, self._redis, self._events_map, token, resumed=resumed).run()
+        except EngineLeaseLostError:
+            logger.warning("Engine lease lost, another replica owns the room", room_id=room_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            failed = True
+            logger.exception("Quiz engine crashed", room_id=room_id, exception=e)
+        finally:
+            heartbeat.cancel()
+            with suppress(asyncio.CancelledError):
+                await heartbeat
+
+            if self._tasks.get(room_id) is engine_task:
+                self._tasks.pop(room_id, None)
+                self._tokens.pop(room_id, None)
+
+            if failed:
+                # Hand the game over; after too many failures claiming it aborts the game.
+                with suppress(Exception):
+                    await self._redis.release_engine(room_id, token, failed=True)
+
+    async def _heartbeat(self, room_id: str, token: str, engine_task: asyncio.Task) -> None:
+        while True:
+            await asyncio.sleep(config.ENGINE_RENEW_INTERVAL)
+            try:
+                renewed = await self._redis.renew_engine(room_id, token)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                # Redis hiccup: keep trying, fencing protects the game if the lease expires meanwhile.
+                logger.warning("Engine lease renewal failed", room_id=room_id, error=str(e))
+                continue
+
+            if not renewed:
+                logger.warning("Engine lease taken over, stopping local engine", room_id=room_id)
+                engine_task.cancel()
+                return

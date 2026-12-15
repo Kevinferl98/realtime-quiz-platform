@@ -51,6 +51,9 @@ class QuestionMessage(BaseModel):
     type: Literal["question"] = "question"
     question: Question
     index: int
+    duration: int
+    # Time left when the message was sent: lower than duration when replayed after a takeover.
+    remaining_seconds: float
 
 class AnswerResultMessage(BaseModel):
     type: Literal["answer_result"] = "answer_result"

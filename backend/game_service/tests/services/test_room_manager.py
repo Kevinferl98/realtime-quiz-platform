@@ -1,6 +1,6 @@
 import asyncio
 import pytest
-from unittest.mock import AsyncMock, MagicMock, patch, create_autospec
+from unittest.mock import AsyncMock, MagicMock, create_autospec
 from fastapi import WebSocket
 from app.services.connection_manager import ConnectionManager
 from app.services.redis.redis_client import RedisClient
@@ -42,21 +42,14 @@ async def test_start_successfully(room_manager):
     assert isinstance(room_manager._subscribe_task, asyncio.Task)
 
 @pytest.mark.asyncio
-async def test_stop_cancels_subscribe_and_quiz_tasks(room_manager):
+async def test_stop_cancels_subscribe_and_hands_engines_over(room_manager):
     await room_manager.start()
-
-    blocker = asyncio.Event()
-
-    async def never_ending():
-        await blocker.wait()
-
-    task = asyncio.create_task(never_ending())
-    room_manager._quiz_tasks["room_123"] = task
+    room_manager._engines.stop = AsyncMock()
 
     await room_manager.stop()
 
-    assert task.cancelled() is True
-    assert room_manager._quiz_tasks == {}
+    assert room_manager._subscribe_task.cancelled() is True
+    room_manager._engines.stop.assert_awaited_once()
 
 @pytest.mark.asyncio
 async def test_connect_delegates_to_connection_manager(room_manager, mock_websocket, mock_connection_manager):
@@ -158,70 +151,31 @@ async def test_disconnect_empty_room_triggers_cleanup(
 @pytest.mark.asyncio
 async def test_start_quiz_does_not_start_when_room_cannot_be_transitioned(room_manager):
     room_manager._redis.try_start_room.return_value = False
+    room_manager._engines.launch = MagicMock()
 
     await room_manager.start_quiz("room_2")
 
-    assert "room_2" not in room_manager._quiz_tasks
-    room_manager._redis.try_start_room.assert_awaited_once_with("room_2")
+    room_manager._engines.launch.assert_not_called()
+    room_manager._redis.try_start_room.assert_awaited_once()
+    assert room_manager._redis.try_start_room.await_args.args[0] == "room_2"
 
 @pytest.mark.asyncio
-async def test_start_quiz_does_not_create_duplicate_local_task(room_manager):
-    blocker = asyncio.Event()
-
-    async def never_ending():
-        await blocker.wait()
-
-    room_manager._quiz_tasks["room_3"] = asyncio.create_task(never_ending())
-
-    await room_manager.start_quiz("room_3")
-
-    room_manager._redis.try_start_room.assert_awaited_once_with("room_3")
-
-@pytest.mark.asyncio
-@patch("app.services.room_manager.QuizEngine")
-async def test_start_quiz_success_spawns_background_task(mock_quiz_engine_cls, room_manager):
-    mock_engine = mock_quiz_engine_cls.return_value
-    mock_engine.run_lifecycle = AsyncMock()
+async def test_start_quiz_success_launches_engine_with_the_lease_token(room_manager):
+    room_manager._engines.launch = MagicMock()
 
     await room_manager.start_quiz("room_1")
 
-    room_manager._redis.try_start_room.assert_awaited_once_with("room_1")
-    mock_quiz_engine_cls.assert_called_once_with(
-        "room_1", room_manager._redis, room_manager._answer_events
-    )
-    assert "room_1" in room_manager._quiz_tasks
-
-    await asyncio.sleep(0)
-
-    mock_engine.run_lifecycle.assert_awaited_once()
-    assert "room_1" not in room_manager._quiz_tasks
+    room_id, token = room_manager._redis.try_start_room.await_args.args
+    assert room_id == "room_1"
+    room_manager._engines.launch.assert_called_once_with("room_1", token)
 
 @pytest.mark.asyncio
-async def test_wrapped_quiz_runner_removes_task_on_error(room_manager):
-    room_id = "room_err"
-    engine = MagicMock()
-    engine.run_lifecycle = AsyncMock(side_effect=RuntimeError("boom"))
-    room_manager._quiz_tasks[room_id] = asyncio.current_task()
-
-    with pytest.raises(RuntimeError, match="boom"):
-        await room_manager._wrapped_quiz_runner(room_id, engine)
-
-    assert room_id not in room_manager._quiz_tasks
-
-@pytest.mark.asyncio
-async def test_cleanup_room_resources_cancels_existing_task(room_manager):
-    blocker = asyncio.Event()
-
-    async def never_ending():
-        await blocker.wait()
-
-    task = asyncio.create_task(never_ending())
-    room_manager._quiz_tasks["room_4"] = task
+async def test_cleanup_room_resources_cancels_the_engine(room_manager):
+    room_manager._engines.cancel = AsyncMock()
 
     await room_manager._cleanup_room_resources("room_4")
 
-    assert task.cancelled() is True
-    assert "room_4" not in room_manager._quiz_tasks
+    room_manager._engines.cancel.assert_awaited_once_with("room_4")
 
 @pytest.mark.asyncio
 async def test_handle_answer_submitted_unblocks_when_all_players_answered(room_manager):

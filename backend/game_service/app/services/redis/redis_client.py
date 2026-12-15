@@ -80,32 +80,6 @@ class RedisClient:
 
         return bool(result)
 
-    async def update_room_progress(
-            self,
-            room_id: str,
-            index: int,
-    ) -> None:
-        start_timestamp = await self._get_redis_timestamp()
-
-        await self.redis.hset(
-            RedisKeys.room(room_id),
-            mapping={
-                "current_question_index": index,
-                "question_start_timestamp": start_timestamp,
-                "question_state": "OPEN"
-            }
-        )
-
-    async def update_room_status(
-            self,
-            room_id: str,
-            status: RoomStatus,
-    ) -> None:
-        await self.redis.hset(
-            RedisKeys.room(room_id),
-            mapping={"status": status.value}
-        )
-
     async def get_room(self, room_id: str) -> Room | None:
         data = await self.redis.hgetall(RedisKeys.room(room_id))
         return Room.model_validate(data) if data else None
@@ -114,9 +88,15 @@ class RedisClient:
         val = await self.redis.hget(RedisKeys.room(room_id), "question_start_timestamp")
         return float(val) if val else None
 
-    async def try_start_room(self, room_id: str) -> bool:
+    async def try_start_room(self, room_id: str, token: str) -> bool:
+        """Atomically starts the room and gives its engine lease to the token's owner."""
         result = await self._start_quiz_script(
-            keys=[RedisKeys.room(room_id)]
+            keys=[
+                RedisKeys.room(room_id),
+                RedisKeys.engine(room_id),
+                RedisKeys.active_rooms(),
+            ],
+            args=[token, config.ENGINE_LEASE_MS, room_id],
         )
         return bool(result)
 
@@ -213,23 +193,8 @@ class RedisClient:
             for i in range(0, len(raw_list), 2)
         }
 
-    async def delete_answers(self, room_id: str, question_index: int) -> None:
-        await self.redis.delete(RedisKeys.answers(room_id, question_index))
-
     async def count_answers(self, room_id: str, question_index: int) -> int:
         return await self.redis.hlen(RedisKeys.answers(room_id, question_index))
-
-    async def increment_score(
-            self,
-            room_id: str,
-            player_id: str,
-            points: int = 1
-    ) -> int:
-        return await self.redis.zincrby(
-            RedisKeys.scores(room_id),
-            points,
-            player_id
-        )
 
     async def get_leaderboard(
             self,

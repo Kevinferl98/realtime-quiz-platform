@@ -187,11 +187,6 @@ async def test_remove_player(redis_client, redis_pipeline):
     redis_pipeline.execute.assert_awaited_once_with()
 
 @pytest.mark.asyncio
-async def test_increment(redis_client):
-    await redis_client.increment_score("123", "p1", 3)
-    redis_client.redis.zincrby.assert_called_once_with("room:123:scores", 3, "p1")
-
-@pytest.mark.asyncio
 async def test_publish_room_message(redis_client):
     await redis_client.publish_room_message("123", {"type": "msg"})
     redis_client.redis.publish.assert_called_once()
@@ -385,6 +380,7 @@ async def test_get_leaderboard_excludes_internal_room_marker(redis_client, redis
 async def test_try_start_room(redis_client):
     result = await redis_client.try_start_room(
         room_id="123",
+        token="replica:1",
     )
 
     assert result is True
@@ -394,8 +390,12 @@ async def test_try_start_room(redis_client):
     call = redis_client._start_quiz_script.await_args
 
     assert call.kwargs["keys"] == [
-        "room:123"
+        "room:123",
+        "room:123:engine",
+        "rooms:active",
     ]
+    assert call.kwargs["args"][0] == "replica:1"
+    assert call.kwargs["args"][2] == "123"
 
 @pytest.mark.asyncio
 async def test_cancel_room_if_not_started(redis_client):
