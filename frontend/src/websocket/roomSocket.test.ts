@@ -37,7 +37,13 @@ describe("RoomSocket message dispatch", () => {
         [{ type: "player_joined", players: ["Anna"] }, "onPlayersChanged", [["Anna"]]],
         [{ type: "player_left", players: [] }, "onPlayersChanged", [[]]],
         [{ type: "room_cancelled", code: "HOST_LEFT", message: "bye" }, "onRoomCancelled", ["HOST_LEFT", "bye"]],
-        [{ type: "question", question, index: 0 }, "onQuestion", [question]],
+        [{ type: "question", question, index: 0 }, "onQuestion", [question, { index: 0, duration: undefined, remainingSeconds: undefined }]],
+        [
+            { type: "question", question, index: 2, duration: 15, remaining_seconds: 6.5 },
+            "onQuestion",
+            [question, { index: 2, duration: 15, remainingSeconds: 6.5 }],
+        ],
+        [{ type: "session", resume_token: "secret" }, "onSession", ["secret"]],
         [{ type: "timer", seconds: 7 }, "onTimer", [7]],
         [{ type: "answer_result", correct_answer: "4" }, "onAnswerResult", ["4"]],
         [{ type: "leaderboard", leaderboard, final: true }, "onLeaderboard", [leaderboard, true]],
@@ -49,6 +55,28 @@ describe("RoomSocket message dispatch", () => {
         ws.receive(message);
 
         expect(handler).toHaveBeenCalledExactlyOnceWith(...args);
+    });
+
+    it("passes the whole game_state snapshot to onGameState", () => {
+        const onGameState = vi.fn();
+        const { ws } = connectedRoomSocket({ onGameState });
+        const state: ServerMessage = {
+            type: "game_state",
+            phase: "REVEAL",
+            index: 1,
+            total: 3,
+            question,
+            duration: 4,
+            remaining_seconds: 2,
+            your_answer: "4",
+            correct_answer: "4",
+            leaderboard: [],
+            players: ["Anna"],
+        };
+
+        ws.receive(state);
+
+        expect(onGameState).toHaveBeenCalledExactlyOnceWith(state);
     });
 
     it("ignores unknown message types without throwing", () => {
@@ -76,11 +104,13 @@ describe("RoomSocket client actions", () => {
         room.join("Anna");
         room.start();
         room.answer("4");
+        room.resume("secret");
 
         expect(ws.sent).toEqual([
             { type: "join", name: "Anna" },
             { type: "start" },
             { type: "answer", answer: "4" },
+            { type: "resume", token: "secret" },
         ]);
     });
 

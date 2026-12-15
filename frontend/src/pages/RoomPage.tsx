@@ -1,4 +1,4 @@
-import { Home } from "lucide-react";
+import { Home, WifiOff } from "lucide-react";
 import { useRoomLogic } from "../hooks/useRoomLogic";
 import { PlayHeader } from "../components/play/PlayHeader";
 import { EnterName } from "../components/room/EnterName";
@@ -13,7 +13,7 @@ export default function RoomPage() {
     const {
         room_id, role, players, question, timer, leaderboard,
         nameInput, selectedAnswer,
-        correctAnswer, totalTime, viewState
+        correctAnswer, totalTime, viewState, reconnecting
     } = state;
 
     const renderContent = () => {
@@ -85,6 +85,11 @@ export default function RoomPage() {
                     )
                 }
             />
+            {reconnecting && (
+                <div className="room-reconnecting" role="status">
+                    <WifiOff size={16} /> Connection lost, reconnecting…
+                </div>
+            )}
             <main className="room__main">
                 {renderContent()}
             </main>

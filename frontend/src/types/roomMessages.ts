@@ -16,10 +16,17 @@ export interface AnswerMessage {
     answer: string;
 }
 
+/** Sent by a guest after reconnecting, to take back the player they were. */
+export interface ResumeMessage {
+    type: "resume";
+    token: string;
+}
+
 export type ClientMessage = 
     | JoinMessage
     | StartMessage
-    | AnswerMessage;
+    | AnswerMessage
+    | ResumeMessage;
 
 /* Server -> Client */
 
@@ -49,6 +56,33 @@ export interface QuestionMessage {
     type: "question";
     question: Question;
     index: number;
+    duration?: number;
+    /** Lower than duration when the question is replayed after a server failover. */
+    remaining_seconds?: number;
+}
+
+/** Gives a guest the token that lets them resume their session after a disconnect. */
+export interface SessionMessage {
+    type: "session";
+    resume_token: string;
+}
+
+export type GamePhase = "QUESTION_OPEN" | "REVEAL" | "LEADERBOARD";
+
+/** Snapshot of the game sent to a player who reconnects. */
+export interface GameStateMessage {
+    type: "game_state";
+    /** null while the room is still in the lobby. */
+    phase: GamePhase | null;
+    index: number;
+    total: number;
+    question: Question | null;
+    duration: number;
+    remaining_seconds: number;
+    your_answer: string | null;
+    correct_answer: string | null;
+    leaderboard: LeaderboardEntry[];
+    players: string[];
 }
 
 export interface TimerMessage {
@@ -82,4 +116,6 @@ export type ServerMessage =
     | TimerMessage
     | AnswerResultMessage
     | LeaderboardMessage
+    | SessionMessage
+    | GameStateMessage
     | ErrorMessage;
