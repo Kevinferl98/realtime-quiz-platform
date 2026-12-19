@@ -1,8 +1,10 @@
 import redis.asyncio as redis
+import hashlib
 import json
 from pathlib import Path
-from app.schemas.multiplayer import Room, RoomAnswer, Question, RoomStatus
-from app.models.multiplayer import Player, LeaderboardEntry, SaveAnswerResult
+from app.schemas.multiplayer import Room, RoomAnswer, Question, RoomStatus, EnginePhase
+from app.models.multiplayer import Player, LeaderboardEntry, SaveAnswerResult, ClaimResult, RoomState
+from app.exception import EngineLeaseLostError
 from app.core.config import config
 from my_observability import get_logger
 from app.services.redis.keys import RedisKeys
@@ -26,6 +28,14 @@ class RedisClient:
         self._cancel_room_script = self._load_script("cancel_room.lua")
         self._save_answer_script = self._load_script("save_answer.lua")
         self._close_and_get_answers_script = self._load_script("close_and_get_answers.lua")
+        self._claim_engine_script = self._load_script("claim_engine.lua")
+        self._renew_engine_script = self._load_script("renew_engine.lua")
+        self._release_engine_script = self._load_script("release_engine.lua")
+        self._advance_phase_script = self._load_script("advance_phase.lua")
+        self._apply_scores_script = self._load_script("apply_scores.lua")
+        self._finish_room_script = self._load_script("finish_room.lua")
+        self._set_presence_script = self._load_script("set_presence.lua")
+        self._remove_presence_script = self._load_script("remove_presence.lua")
 
     async def close(self) -> None:
         """Close the Redis client and its owned connection pool."""
@@ -39,6 +49,10 @@ class RedisClient:
     async def _get_redis_timestamp(self) -> float:
         seconds, microseconds = await self.redis.time()
         return seconds + (microseconds / 1_000_000)
+
+    async def get_server_time(self) -> float:
+        """Current Redis server time, the clock shared by every replica for phase deadlines."""
+        return await self._get_redis_timestamp()
 
     async def create_room(
             self,
@@ -69,32 +83,6 @@ class RedisClient:
 
         return bool(result)
 
-    async def update_room_progress(
-            self,
-            room_id: str,
-            index: int,
-    ) -> None:
-        start_timestamp = await self._get_redis_timestamp()
-
-        await self.redis.hset(
-            RedisKeys.room(room_id),
-            mapping={
-                "current_question_index": index,
-                "question_start_timestamp": start_timestamp,
-                "question_state": "OPEN"
-            }
-        )
-
-    async def update_room_status(
-            self,
-            room_id: str,
-            status: RoomStatus,
-    ) -> None:
-        await self.redis.hset(
-            RedisKeys.room(room_id),
-            mapping={"status": status.value}
-        )
-
     async def get_room(self, room_id: str) -> Room | None:
         data = await self.redis.hgetall(RedisKeys.room(room_id))
         return Room.model_validate(data) if data else None
@@ -103,9 +91,15 @@ class RedisClient:
         val = await self.redis.hget(RedisKeys.room(room_id), "question_start_timestamp")
         return float(val) if val else None
 
-    async def try_start_room(self, room_id: str) -> bool:
+    async def try_start_room(self, room_id: str, token: str) -> bool:
+        """Atomically starts the room and gives its engine lease to the token's owner."""
         result = await self._start_quiz_script(
-            keys=[RedisKeys.room(room_id)]
+            keys=[
+                RedisKeys.room(room_id),
+                RedisKeys.engine(room_id),
+                RedisKeys.active_rooms(),
+            ],
+            args=[token, config.ENGINE_LEASE_MS, room_id],
         )
         return bool(result)
 
@@ -162,12 +156,6 @@ class RedisClient:
             if player_id != INTERNAL_PLAYER_ID
         ]
 
-    async def count_players(self, room_id: str) -> int:
-        return max(
-            0,
-            await self.redis.hlen(RedisKeys.players(room_id)) - 1,
-        )
-
     async def save_answer(
             self,
             room_id: str,
@@ -201,24 +189,6 @@ class RedisClient:
             raw_list[i]: RoomAnswer.model_validate_json(raw_list[i + 1])
             for i in range(0, len(raw_list), 2)
         }
-
-    async def delete_answers(self, room_id: str, question_index: int) -> None:
-        await self.redis.delete(RedisKeys.answers(room_id, question_index))
-
-    async def count_answers(self, room_id: str, question_index: int) -> int:
-        return await self.redis.hlen(RedisKeys.answers(room_id, question_index))
-
-    async def increment_score(
-            self,
-            room_id: str,
-            player_id: str,
-            points: int = 1
-    ) -> int:
-        return await self.redis.zincrby(
-            RedisKeys.scores(room_id),
-            points,
-            player_id
-        )
 
     async def get_leaderboard(
             self,
@@ -257,6 +227,181 @@ class RedisClient:
             if name is not None
         ]
     
+    async def get_room_state(self, room_id: str) -> RoomState | None:
+        data = await self.redis.hgetall(RedisKeys.room(room_id))
+        if not data:
+            return None
+
+        deadline = data.get("phase_deadline")
+        return RoomState(
+            status=data.get("status", ""),
+            phase=data.get("phase") or None,
+            current_question_index=int(data.get("current_question_index", 0)),
+            phase_deadline=float(deadline) if deadline else None,
+        )
+
+    async def get_active_rooms(self) -> set[str]:
+        return await self.redis.smembers(RedisKeys.active_rooms())
+
+    async def claim_engine(self, room_id: str, token: str) -> ClaimResult:
+        result = await self._claim_engine_script(
+            keys=[
+                RedisKeys.room(room_id),
+                RedisKeys.engine(room_id),
+                RedisKeys.active_rooms(),
+            ],
+            args=[
+                token,
+                config.ENGINE_LEASE_MS,
+                room_id,
+                config.MAX_ENGINE_FAILURES,
+                config.STALE_ROOM_GRACE,
+            ],
+        )
+        return ClaimResult(int(result))
+
+    async def renew_engine(self, room_id: str, token: str) -> bool:
+        result = await self._renew_engine_script(
+            keys=[RedisKeys.engine(room_id)],
+            args=[token, config.ENGINE_LEASE_MS],
+        )
+        return bool(result)
+
+    async def release_engine(self, room_id: str, token: str, failed: bool = False) -> bool:
+        result = await self._release_engine_script(
+            keys=[RedisKeys.engine(room_id), RedisKeys.room(room_id)],
+            args=[token, "1" if failed else "0"],
+        )
+        return bool(result)
+
+    async def advance_phase(
+            self,
+            room_id: str,
+            token: str,
+            phase: EnginePhase,
+            index: int,
+            duration: float,
+    ) -> float:
+        """Fenced phase transition. Returns the phase deadline in Redis server time."""
+        result = await self._advance_phase_script(
+            keys=[
+                RedisKeys.room(room_id),
+                RedisKeys.engine(room_id),
+                RedisKeys.answers(room_id, index - 1),
+            ],
+            args=[token, phase.value, index, duration],
+        )
+        return self._fenced_deadline(room_id, result)
+
+    async def apply_scores(
+            self,
+            room_id: str,
+            token: str,
+            question_index: int,
+            points: dict[str, int],
+            reveal_duration: float,
+    ) -> float:
+        """Fenced, idempotent scoring of a question. Returns the reveal deadline."""
+        args: list[object] = [token, question_index, reveal_duration]
+        for player_id, player_points in points.items():
+            args.extend([player_id, player_points])
+
+        result = await self._apply_scores_script(
+            keys=[
+                RedisKeys.room(room_id),
+                RedisKeys.engine(room_id),
+                RedisKeys.scores(room_id),
+            ],
+            args=args,
+        )
+        return self._fenced_deadline(room_id, result)
+
+    async def finish_room(self, room_id: str, token: str, status: RoomStatus) -> None:
+        result = await self._finish_room_script(
+            keys=[
+                RedisKeys.room(room_id),
+                RedisKeys.engine(room_id),
+                RedisKeys.active_rooms(),
+            ],
+            args=[token, status.value, room_id],
+        )
+        if int(result) == -1:
+            raise EngineLeaseLostError(room_id)
+
+    @staticmethod
+    def _fenced_deadline(room_id: str, result: object) -> float:
+        if isinstance(result, int) and result == -1:
+            raise EngineLeaseLostError(room_id)
+        return float(result)
+
+    async def is_player(self, room_id: str, player_id: str) -> bool:
+        if player_id == INTERNAL_PLAYER_ID:
+            return False
+        return bool(await self.redis.hexists(RedisKeys.players(room_id), player_id))
+
+    async def get_player_name(self, room_id: str, player_id: str) -> str | None:
+        if player_id == INTERNAL_PLAYER_ID:
+            return None
+        return await self.redis.hget(RedisKeys.players(room_id), player_id)
+
+    async def set_presence(self, room_id: str, player_id: str, connection_id: str) -> str | None:
+        """Makes connection_id the player's current connection. Returns the one it replaced."""
+        previous = await self._set_presence_script(
+            keys=[RedisKeys.online(room_id), RedisKeys.room(room_id)],
+            args=[player_id, connection_id],
+        )
+        return previous or None
+
+    async def remove_presence(self, room_id: str, player_id: str, connection_id: str) -> bool:
+        """Marks the player offline if connection_id is still their current connection."""
+        result = await self._remove_presence_script(
+            keys=[RedisKeys.online(room_id)],
+            args=[player_id, connection_id],
+        )
+        return bool(result)
+
+    async def all_online_answered(self, room_id: str, question_index: int) -> bool:
+        """True when every connected player has answered (and at least one is connected).
+
+        Compares sets rather than counts: a player who answered and then went offline
+        must not stand in for a connected player who has not answered yet.
+        """
+        async with self.redis.pipeline(transaction=True) as pipe:
+            pipe.hkeys(RedisKeys.online(room_id))
+            pipe.hkeys(RedisKeys.answers(room_id, question_index))
+            online, answered = await pipe.execute()
+
+        return bool(online) and set(online) <= set(answered)
+
+    async def count_online(self, room_id: str) -> int:
+        return await self.redis.hlen(RedisKeys.online(room_id))
+
+    async def get_online_players(self, room_id: str) -> list[Player]:
+        online = set(await self.redis.hkeys(RedisKeys.online(room_id)))
+        return [
+            player for player in await self.get_players(room_id)
+            if player.player_id in online
+        ]
+
+    async def save_resume_token(self, room_id: str, token: str, player_id: str) -> None:
+        """Stores a guest's resume token (hashed) so they can reclaim their player after a disconnect."""
+        key = RedisKeys.resume_tokens(room_id)
+        await self.redis.hset(key, self._hash_token(token), player_id)
+        ttl = await self.redis.ttl(RedisKeys.room(room_id))
+        if ttl > 0:
+            await self.redis.expire(key, ttl)
+
+    async def resolve_resume_token(self, room_id: str, token: str) -> str | None:
+        return await self.redis.hget(RedisKeys.resume_tokens(room_id), self._hash_token(token))
+
+    async def get_player_answer(self, room_id: str, question_index: int, player_id: str) -> str | None:
+        raw = await self.redis.hget(RedisKeys.answers(room_id, question_index), player_id)
+        return RoomAnswer.model_validate_json(raw).answer if raw else None
+
+    @staticmethod
+    def _hash_token(token: str) -> str:
+        return hashlib.sha256(token.encode()).hexdigest()
+
     async def publish_room_message(
             self,
             room_id: str,

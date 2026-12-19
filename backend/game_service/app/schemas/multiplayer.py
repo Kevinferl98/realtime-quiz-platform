@@ -11,6 +11,12 @@ class RoomStatus(StrEnum):
     FINISHED = "FINISHED"
     ERROR = "ERROR"
 
+class EnginePhase(StrEnum):
+    QUESTION_OPEN = "QUESTION_OPEN"
+    REVEAL = "REVEAL"
+    LEADERBOARD = "LEADERBOARD"
+    DONE = "DONE"
+
 class Room(BaseModel):
     room_id: str
     owner_id: str

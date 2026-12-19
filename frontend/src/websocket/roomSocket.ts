@@ -1,18 +1,26 @@
 import { CONFIG } from "../config";
 import { WebSocketClient } from "./websocketClient";
-import { ServerMessage } from "../types/roomMessages";
+import { GameStateMessage, ServerMessage } from "../types/roomMessages";
 import { Question, LeaderboardEntry, Role } from "../types/room";
 
 interface RoomSocketHandlers {
     onRole?: (role: Role, playerId: string) => void;
     onPlayersChanged?: (players: string[]) => void;
     onRoomCancelled?: (code: string, message: string) => void;
-    onQuestion?: (question: Question) => void;
+    onQuestion?: (question: Question, timing: QuestionTiming) => void;
     onTimer?: (seconds: number) => void;
     onAnswerResult?: (correctAnswer: string) => void;
     onLeaderboard?: (leaderboard: LeaderboardEntry[], final: boolean) => void;
+    onSession?: (resumeToken: string) => void;
+    onGameState?: (state: GameStateMessage) => void;
     onError?: (code: string, message: string) => void;
     onConnectionError?: (error: Error) => void;
+}
+
+export interface QuestionTiming {
+    index: number;
+    duration?: number;
+    remainingSeconds?: number;
 }
 
 export class RoomSocket {
@@ -54,6 +62,13 @@ export class RoomSocket {
         });
     }
 
+    resume(token: string): void {
+        this.client.send({
+            type: "resume",
+            token
+        });
+    }
+
     start(): void {
         this.client.send({
             type: "start"
@@ -80,7 +95,11 @@ export class RoomSocket {
                 handlers.onRoomCancelled?.(message.code, message.message);
                 break;
             case "question":
-                handlers.onQuestion?.(message.question);
+                handlers.onQuestion?.(message.question, {
+                    index: message.index,
+                    duration: message.duration,
+                    remainingSeconds: message.remaining_seconds,
+                });
                 break;
             case "timer":
                 handlers.onTimer?.(message.seconds);
@@ -90,6 +109,12 @@ export class RoomSocket {
                 break;
             case "leaderboard":
                 handlers.onLeaderboard?.(message.leaderboard, message.final);
+                break;
+            case "session":
+                handlers.onSession?.(message.resume_token);
+                break;
+            case "game_state":
+                handlers.onGameState?.(message);
                 break;
             case "error":
                 handlers.onError?.(message.code, message.message);

@@ -19,6 +19,7 @@ vi.mock("../auth/keycloak", () => ({
 
 beforeEach(() => {
     FakeWebSocket.instances = [];
+    sessionStorage.clear();
     vi.stubGlobal("WebSocket", FakeWebSocket);
     vi.stubGlobal("alert", vi.fn());
 });

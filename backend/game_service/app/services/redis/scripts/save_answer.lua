@@ -29,6 +29,17 @@ if current_idx ~= target_question_index or q_state ~= "OPEN" then
     return 2 -- QUESTION_CLOSED
 end
 
+-- The engine may be failing over to another replica: the deadline, not the
+-- engine closing the question, is what ends the answering window.
+local deadline = tonumber(redis.call("HGET", room_key, "phase_deadline") or "")
+if deadline then
+    local t = redis.call("TIME")
+    local now = tonumber(t[1]) + tonumber(t[2]) / 1000000
+    if now > deadline then
+        return 2 -- QUESTION_CLOSED
+    end
+end
+
 local set_result = redis.call("HSETNX", answers_key, player_id, room_answer_json)
 
 if set_result == 0 then

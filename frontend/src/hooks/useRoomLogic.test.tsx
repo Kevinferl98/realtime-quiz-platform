@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useRoomLogic } from "./useRoomLogic";
+import { RECONNECT_DELAYS_MS, resumeTokenKey, useRoomLogic } from "./useRoomLogic";
 import { gameService } from "../services/gameService";
 import { FakeWebSocket } from "../test/FakeWebSocket";
 import { createWrapper, setKeycloak } from "../test/providers";
@@ -273,7 +273,7 @@ describe("countdown", () => {
 });
 
 describe("server errors and cancellation", () => {
-    it.each(["ROOM_NOT_FOUND", "ROOM_ALREADY_STARTED", "PLAYER_ALREADY_CONNECTED", "ROOM_NO_QUESTIONS"])(
+    it.each(["ROOM_NOT_FOUND", "ROOM_ALREADY_STARTED", "PLAYER_ALREADY_CONNECTED", "SESSION_REPLACED", "ROOM_NO_QUESTIONS"])(
         "shows the message and redirects home on %s",
         async (code) => {
             const { ws } = joinAsGuest();
@@ -335,5 +335,271 @@ describe("leaving", () => {
         unmount();
 
         expect(ws.readyState).toBe(FakeWebSocket.CLOSED);
+    });
+});
+
+
+describe("questions with server timing", () => {
+    it("starts the countdown from the time left, not the full duration", () => {
+        const { ws, result } = joinAsGuest();
+
+        receive(ws, { type: "question", question, index: 0, duration: 15, remaining_seconds: 6.2 });
+
+        expect(result.current.state.timer).toBe(7);
+        expect(result.current.state.totalTime).toBe(15);
+    });
+
+    it("keeps the given answer when the same question is replayed after a failover", () => {
+        const { ws, result } = joinAsGuest();
+        receive(ws, { type: "question", question, index: 0, duration: 15, remaining_seconds: 15 });
+        act(() => result.current.actions.handleAnswer("4"));
+
+        receive(ws, { type: "question", question, index: 0, duration: 15, remaining_seconds: 5 });
+
+        expect(result.current.state.selectedAnswer).toBe("4");
+        expect(result.current.state.timer).toBe(5);
+    });
+});
+
+describe("reconnection", () => {
+    const flushTicket = () => act(async () => {});
+
+    /** Guest who joined and got a resume token, in the middle of a question. */
+    function guestInGame() {
+        const room = joinAsGuest();
+        receive(room.ws, { type: "role", role: "player", player_id: "guest-1" });
+        receive(room.ws, { type: "session", resume_token: "secret" });
+        receive(room.ws, { type: "question", question, index: 0, duration: 15, remaining_seconds: 15 });
+        return room;
+    }
+
+    it("stores the guest resume token for this room", () => {
+        guestInGame();
+
+        expect(sessionStorage.getItem(resumeTokenKey("42"))).toBe("secret");
+    });
+
+    it("reconnects after an unexpected close and resumes with the stored token", () => {
+        vi.useFakeTimers();
+        const { ws, ...room } = guestInGame();
+
+        act(() => ws.serverClose());
+        expect(room.result.current.state.reconnecting).toBe(true);
+        expect(FakeWebSocket.instances).toHaveLength(1);
+
+        act(() => vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0]));
+        const next = FakeWebSocket.last;
+        expect(next).not.toBe(ws);
+        act(() => next.open());
+        receive(next, { type: "role", role: "player", player_id: "guest-2" });
+
+        expect(next.sent).toEqual([{ type: "resume", token: "secret" }]);
+        expect(room.result.current.state.reconnecting).toBe(false);
+    });
+
+    it("restores the game from the snapshot sent after resuming", () => {
+        vi.useFakeTimers();
+        const { ws, ...room } = guestInGame();
+        act(() => ws.serverClose());
+        act(() => vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0]));
+        const next = FakeWebSocket.last;
+        act(() => next.open());
+
+        receive(next, {
+            type: "game_state",
+            phase: "REVEAL",
+            index: 0,
+            total: 2,
+            question,
+            duration: 4,
+            remaining_seconds: 3,
+            your_answer: "4",
+            correct_answer: "4",
+            leaderboard: [],
+            players: ["Anna", "Bob"],
+        });
+
+        const { state } = room.result.current;
+        expect(state.viewState).toBe("QUESTION");
+        expect(state.selectedAnswer).toBe("4");
+        expect(state.correctAnswer).toBe("4");
+        expect(state.players).toEqual(["Anna", "Bob"]);
+    });
+
+    it("restores an open question with the time left", () => {
+        const { ws, result } = joinAsGuest();
+
+        receive(ws, {
+            type: "game_state",
+            phase: "QUESTION_OPEN",
+            index: 1,
+            total: 2,
+            question,
+            duration: 15,
+            remaining_seconds: 8.4,
+            your_answer: null,
+            correct_answer: null,
+            leaderboard: [],
+            players: [],
+        });
+
+        expect(result.current.state.timer).toBe(9);
+        expect(result.current.state.selectedAnswer).toBeNull();
+    });
+
+    it("restores the leaderboard", () => {
+        const { ws, ...room } = joinAsGuest();
+
+        receive(ws, {
+            type: "game_state",
+            phase: "LEADERBOARD",
+            index: 0,
+            total: 2,
+            question,
+            duration: 8,
+            remaining_seconds: 5,
+            your_answer: null,
+            correct_answer: "4",
+            leaderboard,
+            players: [],
+        });
+
+        expect(view(room)).toBe("LEADERBOARD");
+    });
+
+    it("stays in the lobby when the snapshot has no phase", () => {
+        const { ws, ...room } = joinAsGuest();
+
+        receive(ws, {
+            type: "game_state",
+            phase: null,
+            index: 0,
+            total: 2,
+            question: null,
+            duration: 15,
+            remaining_seconds: 0,
+            your_answer: null,
+            correct_answer: null,
+            leaderboard: [],
+            players: ["Anna"],
+        });
+
+        expect(view(room)).toBe("WAITING");
+        expect(room.result.current.state.players).toEqual(["Anna"]);
+    });
+
+    it("joins again with the name when the stored session cannot be resumed", () => {
+        sessionStorage.setItem(resumeTokenKey("42"), "stale");
+        const { ws } = joinAsGuest("Anna");
+        receive(ws, { type: "role", role: "player", player_id: "guest-1" });
+
+        receive(ws, { type: "error", code: "RESUME_FAILED", message: "nope" });
+
+        expect(ws.sent).toEqual([
+            { type: "resume", token: "stale" },
+            { type: "join", name: "Anna" },
+        ]);
+        expect(sessionStorage.getItem(resumeTokenKey("42"))).toBeNull();
+        expect(window.alert).not.toHaveBeenCalled();
+    });
+
+    it("keeps backing off and gives up after the last attempt", async () => {
+        vi.useFakeTimers();
+        const { ws } = guestInGame();
+        act(() => ws.serverClose());
+
+        for (const delay of RECONNECT_DELAYS_MS) {
+            act(() => vi.advanceTimersByTime(delay));
+            act(() => FakeWebSocket.last.fail());
+            act(() => FakeWebSocket.last.serverClose());
+        }
+
+        expect(FakeWebSocket.instances).toHaveLength(RECONNECT_DELAYS_MS.length + 1);
+        expect(window.alert).toHaveBeenCalledExactlyOnceWith("Connection to the game lost.");
+        vi.useRealTimers();
+        await waitFor(() => expect(navigate).toHaveBeenCalledWith("/"));
+    });
+
+    it("does not reconnect after the final leaderboard", () => {
+        vi.useFakeTimers();
+        const { ws, ...room } = guestInGame();
+        receive(ws, { type: "leaderboard", leaderboard, final: true });
+
+        act(() => ws.serverClose());
+        act(() => vi.advanceTimersByTime(10_000));
+
+        expect(FakeWebSocket.instances).toHaveLength(1);
+        expect(room.result.current.state.reconnecting).toBe(false);
+        expect(sessionStorage.getItem(resumeTokenKey("42"))).toBeNull();
+    });
+
+    it("does not reconnect when the socket never got a role", () => {
+        vi.useFakeTimers();
+        const { ws } = joinAsGuest();
+
+        act(() => ws.serverClose());
+        act(() => vi.advanceTimersByTime(10_000));
+
+        expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    it("stops reconnecting when the player leaves", () => {
+        vi.useFakeTimers();
+        const { ws, result } = guestInGame();
+        act(() => ws.serverClose());
+
+        act(() => result.current.actions.disconnectAndGoHome());
+        act(() => vi.advanceTimersByTime(10_000));
+
+        expect(FakeWebSocket.instances).toHaveLength(1);
+        expect(sessionStorage.getItem(resumeTokenKey("42"))).toBeNull();
+    });
+
+    describe("authenticated", () => {
+        beforeEach(() => {
+            setKeycloak({
+                authenticated: true,
+                token: "jwt",
+                tokenParsed: { sub: "user-1", preferred_username: "anna" },
+            });
+            vi.mocked(gameService.getWSTicket).mockResolvedValue({ ticket: "tkt", expires_in: 10 });
+        });
+
+        it("fetches a fresh ticket to reconnect and lets the server resume the session", async () => {
+            vi.useFakeTimers();
+            renderRoom({ authenticated: true });
+            await flushTicket();
+            const ws = FakeWebSocket.last;
+            act(() => ws.open());
+            receive(ws, { type: "role", role: "player", player_id: "user-1" });
+
+            act(() => ws.serverClose());
+            act(() => vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0]));
+            await flushTicket();
+
+            expect(gameService.getWSTicket).toHaveBeenCalledTimes(2);
+            expect(FakeWebSocket.instances).toHaveLength(2);
+        });
+
+        it("retries when the ticket request fails during a reconnect", async () => {
+            vi.useFakeTimers();
+            renderRoom({ authenticated: true });
+            await flushTicket();
+            const ws = FakeWebSocket.last;
+            act(() => ws.open());
+            receive(ws, { type: "role", role: "player", player_id: "user-1" });
+
+            vi.mocked(gameService.getWSTicket).mockRejectedValueOnce(new Error("down"));
+            vi.spyOn(console, "error").mockImplementation(() => {});
+            act(() => ws.serverClose());
+            act(() => vi.advanceTimersByTime(RECONNECT_DELAYS_MS[0]));
+            await flushTicket();
+            act(() => vi.advanceTimersByTime(RECONNECT_DELAYS_MS[1]));
+            await flushTicket();
+
+            expect(gameService.getWSTicket).toHaveBeenCalledTimes(3);
+            expect(FakeWebSocket.instances).toHaveLength(2);
+            expect(navigate).not.toHaveBeenCalled();
+        });
     });
 });
