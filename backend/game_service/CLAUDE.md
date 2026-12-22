@@ -10,6 +10,7 @@ game-service runs as several replicas behind Traefik. Any replica can hold any p
 
 ## Broadcasting
 - Publish room-wide events to the Redis channel `room_{id}`. Every replica's `RoomManager` pattern-subscribes to `room_*` and forwards messages to its own sockets. Never write a room event to a socket directly, because the room's players are spread across replicas.
+- The listener subscribes again on its own when its Redis connection drops (`PUBSUB_RETRY_INTERVAL`). Pub/Sub keeps no history, so events published in the meantime are lost for that replica's sockets.
 - `answer_submitted` and `session_replaced` are replica-to-replica messages: handle them, never forward them to clients.
 
 ## Game engine

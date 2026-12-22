@@ -422,7 +422,9 @@ class RedisClient:
             await pubsub.psubscribe(RedisKeys.room_channels_pattern())
 
             async for message in pubsub.listen():
-                if message["type"] == "pmessage":
+                if message["type"] == "psubscribe":
+                    logger.info("Subscribed to room channels")
+                elif message["type"] == "pmessage":
                     channel = message["channel"]
                     room_id = channel.split("_")[1]
 

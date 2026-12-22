@@ -196,12 +196,31 @@ async def test_subscribe_rooms(redis_client):
     pubsub_mock.psubscribe = AsyncMock()
     pubsub_mock.aclose = AsyncMock()
     async def fake_listen():
+        yield {"type":"psubscribe","channel":"room_*","data":1}
         yield {"type":"pmessage","channel":"room_123","data":'{"type":"msg"}'}
     pubsub_mock.listen = fake_listen
     redis_client.redis.pubsub.return_value = pubsub_mock
     handler = AsyncMock()
     await redis_client.subscribe_rooms(handler)
     handler.assert_called_once_with("123", {"type":"msg"})
+    pubsub_mock.aclose.assert_awaited_once_with()
+
+@pytest.mark.asyncio
+async def test_subscribe_rooms_closes_pubsub_when_connection_drops(redis_client):
+    pubsub_mock = MagicMock()
+    pubsub_mock.psubscribe = AsyncMock()
+    pubsub_mock.aclose = AsyncMock()
+
+    async def fake_listen():
+        yield {"type":"psubscribe","channel":"room_*","data":1}
+        raise ConnectionError("dropped")
+
+    pubsub_mock.listen = fake_listen
+    redis_client.redis.pubsub.return_value = pubsub_mock
+
+    with pytest.raises(ConnectionError):
+        await redis_client.subscribe_rooms(AsyncMock())
+
     pubsub_mock.aclose.assert_awaited_once_with()
 
 @pytest.mark.asyncio

@@ -1,7 +1,8 @@
 import asyncio
 import pytest
-from unittest.mock import AsyncMock, MagicMock, create_autospec
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 from fastapi import WebSocket
+from app.services import room_manager as room_manager_module
 from app.services.connection_manager import ConnectionManager
 from app.services.redis.redis_client import RedisClient
 from app.services.room_manager import RoomManager
@@ -59,6 +60,81 @@ async def test_stop_cancels_subscribe_and_hands_engines_over(room_manager):
     await room_manager.stop()
 
     assert room_manager._subscribe_task.cancelled() is True
+    room_manager._engines.stop.assert_awaited_once()
+
+def subscribe_with(*outcomes):
+    """Fakes subscribe_rooms: each outcome is raised (or returned) in turn, then it stays subscribed."""
+    pending = list(outcomes)
+    subscribed = asyncio.Event()
+
+    async def subscribe_rooms(handler):
+        if pending:
+            outcome = pending.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return
+        subscribed.set()
+        await asyncio.Event().wait()
+
+    return subscribe_rooms, subscribed
+
+@pytest.mark.asyncio
+async def test_listener_subscribes_again_after_failures(room_manager, mock_redis):
+    mock_redis.subscribe_rooms.side_effect, subscribed = subscribe_with(
+        ConnectionError("dropped"), ConnectionError("still down")
+    )
+
+    with (
+        patch.object(room_manager_module.config, "PUBSUB_RETRY_INTERVAL", 0.001),
+        patch.object(room_manager_module, "logger") as logger,
+    ):
+        await room_manager.start()
+        await asyncio.wait_for(subscribed.wait(), timeout=1)
+
+    assert mock_redis.subscribe_rooms.await_count == 3
+    assert not room_manager._subscribe_task.done()
+    assert [c.kwargs["error"] for c in logger.warning.call_args_list] == ["dropped", "still down"]
+
+@pytest.mark.asyncio
+async def test_listener_subscribes_again_when_subscription_ends(room_manager, mock_redis):
+    mock_redis.subscribe_rooms.side_effect, subscribed = subscribe_with(None)
+
+    with (
+        patch.object(room_manager_module.config, "PUBSUB_RETRY_INTERVAL", 0.001),
+        patch.object(room_manager_module, "logger") as logger,
+    ):
+        await room_manager.start()
+        await asyncio.wait_for(subscribed.wait(), timeout=1)
+
+    assert mock_redis.subscribe_rooms.await_count == 2
+    logger.warning.assert_called_once()
+
+@pytest.mark.asyncio
+async def test_stop_does_not_wait_for_the_next_retry(room_manager, mock_redis):
+    mock_redis.subscribe_rooms.side_effect = ConnectionError("down")
+    room_manager._engines.stop = AsyncMock()
+
+    with patch.object(room_manager_module.config, "PUBSUB_RETRY_INTERVAL", 60):
+        await room_manager.start()
+        await asyncio.sleep(0.01)
+        await asyncio.wait_for(room_manager.stop(), timeout=1)
+
+    mock_redis.subscribe_rooms.assert_awaited_once()
+    room_manager._engines.stop.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_stop_hands_engines_over_even_if_listener_crashed(room_manager):
+    async def crash():
+        raise RuntimeError("listener bug")
+
+    room_manager._listen_redis_pubsub = crash
+    room_manager._engines.stop = AsyncMock()
+    await room_manager.start()
+    await asyncio.sleep(0.01)
+    assert room_manager._subscribe_task.done()
+
+    await room_manager.stop()
+
     room_manager._engines.stop.assert_awaited_once()
 
 @pytest.mark.asyncio

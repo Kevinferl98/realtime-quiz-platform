@@ -1,9 +1,11 @@
 import asyncio
+import random
 from contextlib import suppress
 from dataclasses import dataclass
 from typing import Dict, Optional
 from fastapi import WebSocket
 from pydantic import ValidationError
+from app.core.config import config
 from app.services.redis.redis_client import RedisClient
 from app.services.connection_manager import ConnectionManager
 from app.services.engine_supervisor import EngineSupervisor
@@ -49,8 +51,8 @@ class RoomManager:
 
         if self._subscribe_task:
             self._subscribe_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._subscribe_task
+            # Whatever the listener ended with, the engine leases below must be released.
+            await asyncio.gather(self._subscribe_task, return_exceptions=True)
 
         # Release engine leases without ending the games: another replica resumes them.
         await self._engines.stop()
@@ -132,8 +134,21 @@ class RoomManager:
         self._engines.launch(room_id, token)
 
     async def _listen_redis_pubsub(self) -> None:
-        """Mounts the primary cross-instance message router subscription broker."""
-        await self._redis.subscribe_rooms(self._handle_inbound_pubsub_msg)
+        """Keeps this replica subscribed to the room channels until it is cancelled.
+
+        A subscription ends as soon as its Redis connection drops. Without a new one
+        the replica would look healthy but never forward a room event again.
+        """
+        while True:
+            try:
+                await self._redis.subscribe_rooms(self._handle_inbound_pubsub_msg)
+                logger.warning("Pub/Sub listener ended unexpectedly, reconnecting")
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning("Pub/Sub listener failed, reconnecting", error=str(e))
+
+            await asyncio.sleep(config.PUBSUB_RETRY_INTERVAL * random.uniform(0.75, 1.25))
 
     async def _handle_inbound_pubsub_msg(self, room_id: str, message: dict) -> None:
         """Processes cross-process notifications and dispatches payloads to local WebSockets."""

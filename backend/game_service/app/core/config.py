@@ -9,6 +9,7 @@ class Config:
 
     # --- REDIS ---
     REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
+    PUBSUB_RETRY_INTERVAL = float(os.getenv("PUBSUB_RETRY_INTERVAL", "0.5"))
 
     # --- QUIZ ENGINE FAILOVER ---
     # Unique per process, so a lease token always tells which replica owns an engine.
