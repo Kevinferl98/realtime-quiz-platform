@@ -1,7 +1,7 @@
 import asyncio
 import pytest
 from unittest.mock import create_autospec, patch
-from app.exception import EngineLeaseLostError
+from app.exception import EngineLeaseLostError, RoomExpiredError
 from app.models.multiplayer import ClaimResult
 from app.services import engine_supervisor as supervisor_module
 from app.services.engine_supervisor import EngineSupervisor
@@ -88,6 +88,16 @@ async def test_lost_lease_is_not_a_failure(supervisor, engine_run, mock_redis):
     await supervisor._tasks[ROOM]
 
     mock_redis.release_engine.assert_not_awaited()
+
+
+async def test_expired_room_releases_the_lease_without_counting_a_failure(supervisor, engine_run, mock_redis):
+    engine_run.side_effect = RoomExpiredError(ROOM)
+
+    supervisor.launch(ROOM, TOKEN)
+    await supervisor._tasks[ROOM]
+
+    mock_redis.release_engine.assert_awaited_once_with(ROOM, TOKEN, failed=False)
+    assert not supervisor.is_running(ROOM)
 
 
 async def test_heartbeat_renews_the_lease(supervisor, engine_run, mock_redis, fast_heartbeat):
@@ -198,6 +208,19 @@ async def test_notifies_players_when_the_game_is_aborted(supervisor, mock_redis,
             "code": "GAME_ABORTED",
             "message": "The game was interrupted by a server error.",
         },
+    )
+
+
+async def test_notifies_players_when_the_room_expired(supervisor, mock_redis):
+    mock_redis.get_active_rooms.return_value = {ROOM}
+    mock_redis.claim_engine.return_value = ClaimResult.ABORTED_EXPIRED
+
+    await supervisor.take_over_orphaned_rooms()
+
+    assert not supervisor.is_running(ROOM)
+    mock_redis.publish_room_message.assert_awaited_once_with(
+        ROOM,
+        {"type": "room_cancelled", "code": "ROOM_EXPIRED", "message": "This room has expired."},
     )
 
 

@@ -4,9 +4,10 @@ from dataclasses import dataclass
 from typing import Dict, Optional
 from fastapi import WebSocket
 from pydantic import ValidationError
+from app.exception import RoomExpiredError
 from app.services.redis.redis_client import RedisClient
 from app.services.connection_manager import ConnectionManager
-from app.services.engine_supervisor import EngineSupervisor
+from app.services.engine_supervisor import EngineSupervisor, ROOM_EXPIRED_MESSAGE
 from my_observability import get_logger
 from app.schemas.multiplayer import RoomStatus
 from app.schemas.websocket_messages import (
@@ -124,9 +125,15 @@ class RoomManager:
     async def start_quiz(self, room_id: str) -> None:
         """Atomically starts the room, taking its engine lease, and runs the game loop."""
         token = self._engines.new_token()
-        started = await self._redis.try_start_room(room_id, token)
+        try:
+            started = await self._redis.try_start_room(room_id, token)
+        except RoomExpiredError:
+            logger.warning("Cannot start an expired room", room_id=room_id)
+            await self._redis.publish_room_message(room_id, ROOM_EXPIRED_MESSAGE.model_dump())
+            return
+
         if not started:
-            logger.warning("Room already started or not found", room_id=room_id)
+            logger.warning("Room already started", room_id=room_id)
             return
 
         self._engines.launch(room_id, token)

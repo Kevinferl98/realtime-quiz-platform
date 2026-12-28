@@ -10,6 +10,10 @@ class Config:
     # --- REDIS ---
     REDIS_URL = os.getenv("REDIS_URL", "redis://redis:6379/0")
 
+    # --- ROOMS ---
+    # Restarts whenever a player joins or comes back, and at every phase of the game.
+    ROOM_TTL_SECONDS = int(os.getenv("ROOM_TTL_SECONDS", "3600"))
+
     # --- QUIZ ENGINE FAILOVER ---
     # Unique per process, so a lease token always tells which replica owns an engine.
     INSTANCE_ID = os.getenv("INSTANCE_ID", f"{socket.gethostname()}:{uuid.uuid4().hex[:8]}")

@@ -1,7 +1,7 @@
 import asyncio
 import pytest
 from unittest.mock import AsyncMock, create_autospec, patch
-from app.exception import EngineLeaseLostError
+from app.exception import EngineLeaseLostError, RoomExpiredError
 from app.models.multiplayer import LeaderboardEntry, RoomState
 from app.services import quiz_engine as quiz_engine_module
 from app.services.quiz_engine import (
@@ -311,3 +311,26 @@ async def test_reconnecting_players_reset_the_empty_room_timer(mock_redis, game,
         assert await engine._step(questions) is True
 
     assert game.state.status == RoomStatus.STARTED
+
+
+async def test_every_step_of_a_running_game_restarts_the_room_ttl(mock_redis, game, questions, events_map):
+    engine = make_engine(mock_redis, events_map)
+
+    steps = 0
+    while await engine._step(questions):
+        steps += 1
+
+    # The last call finds the game finished and must not extend it.
+    assert game.state.status == RoomStatus.FINISHED
+    assert mock_redis.refresh_room_ttl.await_count == steps
+
+
+async def test_engine_stops_when_the_room_disappears(mock_redis, game, questions, events_map):
+    mock_redis.get_room_state.side_effect = None
+    mock_redis.get_room_state.return_value = None
+
+    with pytest.raises(RoomExpiredError):
+        await make_engine(mock_redis, events_map).run()
+
+    mock_redis.advance_phase.assert_not_awaited()
+    mock_redis.publish_room_message.assert_not_awaited()

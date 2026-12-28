@@ -9,11 +9,19 @@
 -- ARGV[5] = seconds past the phase deadline after which the game is considered stale
 --
 -- Returns 1 = claimed, 0 = nothing to do,
--- -2 = aborted (too many engine failures), -3 = aborted (stale game).
+-- -2 = aborted (too many engine failures), -3 = aborted (stale game),
+-- -4 = aborted (the room expired; returned to a single caller, who notifies the players).
 
 local room_key = KEYS[1]
 local engine_key = KEYS[2]
 local active_key = KEYS[3]
+
+if redis.call("EXISTS", room_key) == 0 then
+    if redis.call("SREM", active_key, ARGV[3]) == 1 then
+        return -4
+    end
+    return 0
+end
 
 if redis.call("HGET", room_key, "status") ~= "STARTED" then
     redis.call("SREM", active_key, ARGV[3])

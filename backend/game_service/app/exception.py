@@ -35,3 +35,9 @@ class EngineLeaseLostError(Exception):
     def __init__(self, room_id: str):
         super().__init__(f"Engine lease lost for room {room_id}")
         self.room_id = room_id
+
+class RoomExpiredError(Exception):
+    """Raised when a write targets a room whose keys no longer exist in Redis."""
+    def __init__(self, room_id: str):
+        super().__init__(f"Room {room_id} no longer exists")
+        self.room_id = room_id

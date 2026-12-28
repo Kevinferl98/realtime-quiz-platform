@@ -1,5 +1,6 @@
 import asyncio
 from typing import Dict
+from app.exception import RoomExpiredError
 from app.services.redis.redis_client import RedisClient
 from my_observability import get_logger
 from app.models.multiplayer import RoomState
@@ -49,7 +50,10 @@ class QuizEngine:
         self._empty_since: float | None = None
 
     async def run(self) -> None:
-        """Runs (or resumes) the game until it ends. Raises EngineLeaseLostError if fenced out."""
+        """Runs (or resumes) the game until it ends.
+
+        Raises EngineLeaseLostError if fenced out, RoomExpiredError if the room disappears.
+        """
         logger.info("Quiz engine started", room_id=self.room_id, resumed=self._resumed)
 
         questions = await self._redis.get_questions(self.room_id)
@@ -77,8 +81,13 @@ class QuizEngine:
     async def _step(self, questions: list[Question]) -> bool:
         """Performs the next transition of the game. Returns False once the game is over."""
         state = await self._redis.get_room_state(self.room_id)
-        if state is None or state.status != RoomStatus.STARTED:
+        if state is None:
+            raise RoomExpiredError(self.room_id)
+        if state.status != RoomStatus.STARTED:
             return False
+
+        # A game in progress never expires, however long the lobby lasted.
+        await self._redis.refresh_room_ttl(self.room_id)
 
         if await self._room_abandoned():
             logger.info("Cancelling quiz, no player is connected anymore", room_id=self.room_id)

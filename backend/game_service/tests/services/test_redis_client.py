@@ -126,7 +126,8 @@ async def test_add_player(redis_client, redis_pipeline):
 
     assert call.kwargs["keys"] == [
         "room:123:players",
-        "room:123:scores"
+        "room:123:scores",
+        "room:123",
     ]
 
     assert call.kwargs["args"][0] == "p1"

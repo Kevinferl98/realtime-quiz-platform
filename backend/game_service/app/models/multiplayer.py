@@ -21,6 +21,7 @@ class SaveAnswerResult(IntEnum):
 
 class ClaimResult(IntEnum):
     """Outcome of trying to take over the engine of an orphaned room."""
+    ABORTED_EXPIRED = -4
     ABORTED_STALE = -3
     ABORTED_FAILURES = -2
     NOT_CLAIMED = 0

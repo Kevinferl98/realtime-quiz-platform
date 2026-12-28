@@ -2,6 +2,7 @@ import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 from fastapi import WebSocket
+from app.exception import RoomExpiredError
 from app.services.connection_manager import ConnectionManager
 from app.services.redis.redis_client import RedisClient
 from app.services.room_manager import RoomManager
@@ -174,6 +175,19 @@ async def test_start_quiz_does_not_start_when_room_cannot_be_transitioned(room_m
     room_manager._engines.launch.assert_not_called()
     room_manager._redis.try_start_room.assert_awaited_once()
     assert room_manager._redis.try_start_room.await_args.args[0] == "room_2"
+
+@pytest.mark.asyncio
+async def test_start_quiz_tells_the_players_when_the_lobby_expired(room_manager):
+    room_manager._redis.try_start_room.side_effect = RoomExpiredError("room_1")
+    room_manager._engines.launch = MagicMock()
+
+    await room_manager.start_quiz("room_1")
+
+    room_manager._engines.launch.assert_not_called()
+    room_manager._redis.publish_room_message.assert_awaited_once_with(
+        "room_1",
+        {"type": "room_cancelled", "code": "ROOM_EXPIRED", "message": "This room has expired."},
+    )
 
 @pytest.mark.asyncio
 async def test_start_quiz_success_launches_engine_with_the_lease_token(room_manager):
