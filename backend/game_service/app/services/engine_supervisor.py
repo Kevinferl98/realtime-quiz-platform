@@ -5,13 +5,18 @@ from contextlib import suppress
 from typing import Dict
 from my_observability import get_logger
 from app.core.config import config
-from app.exception import EngineLeaseLostError
+from app.exception import EngineLeaseLostError, RoomExpiredError
 from app.models.multiplayer import ClaimResult
 from app.services.quiz_engine import QuizEngine
 from app.services.redis.redis_client import RedisClient
 from app.schemas.websocket_messages import RoomCancelledMessage
 
 logger = get_logger(__name__)
+
+ROOM_EXPIRED_MESSAGE = RoomCancelledMessage(
+    code="ROOM_EXPIRED",
+    message="This room has expired.",
+)
 
 
 class EngineSupervisor:
@@ -75,7 +80,11 @@ class EngineSupervisor:
         self._tokens.clear()
 
     async def take_over_orphaned_rooms(self) -> None:
-        """Claims every started room whose engine lease expired and resumes its game."""
+        """Claims every started room whose engine lease expired and resumes its game.
+
+        Also tells the players when their game cannot go on, including when the
+        room itself disappeared from Redis.
+        """
         for room_id in await self._redis.get_active_rooms():
             if self.is_running(room_id):
                 continue
@@ -86,6 +95,9 @@ class EngineSupervisor:
             if result == ClaimResult.CLAIMED:
                 logger.info("engine_takeover", room_id=room_id, instance=config.INSTANCE_ID)
                 self.launch(room_id, token, resumed=True)
+            elif result == ClaimResult.ABORTED_EXPIRED:
+                logger.error("Game aborted, its room no longer exists", room_id=room_id)
+                await self._redis.publish_room_message(room_id, ROOM_EXPIRED_MESSAGE.model_dump())
             elif result in (ClaimResult.ABORTED_FAILURES, ClaimResult.ABORTED_STALE):
                 logger.error("Game aborted, its engine cannot be resumed", room_id=room_id, reason=result.name)
                 await self._redis.publish_room_message(
@@ -111,10 +123,14 @@ class EngineSupervisor:
         engine_task = asyncio.current_task()
         heartbeat = asyncio.create_task(self._heartbeat(room_id, token, engine_task))
         failed = False
+        expired = False
         try:
             await QuizEngine(room_id, self._redis, self._events_map, token, resumed=resumed).run()
         except EngineLeaseLostError:
             logger.warning("Engine lease lost, another replica owns the room", room_id=room_id)
+        except RoomExpiredError:
+            expired = True
+            logger.warning("Room expired while its engine was running", room_id=room_id)
         except asyncio.CancelledError:
             raise
         except Exception as e:
@@ -129,10 +145,11 @@ class EngineSupervisor:
                 self._tasks.pop(room_id, None)
                 self._tokens.pop(room_id, None)
 
-            if failed:
-                # Hand the game over; after too many failures claiming it aborts the game.
+            if failed or expired:
+                # Hand the game over. The watchdogs resume it, or tell the players it is
+                # over if the room is gone or its engine failed too many times.
                 with suppress(Exception):
-                    await self._redis.release_engine(room_id, token, failed=True)
+                    await self._redis.release_engine(room_id, token, failed=failed)
 
     async def _heartbeat(self, room_id: str, token: str, engine_task: asyncio.Task) -> None:
         while True:

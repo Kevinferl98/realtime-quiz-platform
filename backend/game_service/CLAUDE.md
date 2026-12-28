@@ -6,6 +6,8 @@ game-service runs as several replicas behind Traefik. Any replica can hold any p
 - Redis is the single source of truth. In-process state (`ConnectionManager`, local events, engine tasks) is only a per-replica cache: never base a decision on it that another replica could contradict.
 - Take key names from `app/services/redis/keys.py`; don't build them inline.
 - A mutation that touches several keys or depends on a condition goes in a Lua script in `app/services/redis/scripts/`, loaded by `RedisClient`. Test scripts against fakeredis with Lua support in `tests/services/test_redis_scripts.py`, not with mocks.
+- Room keys expire together. `refresh_room_ttl.lua` restarts their TTL (`ROOM_TTL_SECONDS`) when a player joins or comes back and at every engine step, so add any new room key to it.
+- A script that writes a room key must first check that `room:{id}` exists, or it would recreate an expired room without a TTL. A missing room surfaces as `RoomExpiredError`, never as a lost lease.
 - Deadlines use Redis server time (`TIME` inside the scripts), not the replica's clock.
 
 ## Broadcasting

@@ -8,14 +8,15 @@
 -- ARGV[3] = question index
 -- ARGV[4] = phase duration in seconds
 --
--- Returns the deadline as a string, or -1 if the lease is lost.
+-- Returns the deadline as a string, -1 if the lease is lost,
+-- or -2 if the room no longer exists.
 
 if redis.call("GET", KEYS[2]) ~= ARGV[1] then
     return -1
 end
 
 if redis.call("EXISTS", KEYS[1]) == 0 then
-    return -1
+    return -2
 end
 
 local t = redis.call("TIME")

@@ -1,4 +1,5 @@
 import random
+from app.core.config import config
 from app.services.redis.redis_client import RedisClient
 from app.schemas.multiplayer import RoomCreateResponse
 from app.services.quiz_grpc_client import QuizServiceClient
@@ -7,7 +8,6 @@ from app.exception import QuizEmptyError, CreateRoomError
 from app.schemas.multiplayer import Question
 
 ROOM_CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-ROOM_TTL_SECONDS = 3600
 MAX_RETRIES = 5
 
 logger = get_logger(__name__)
@@ -33,7 +33,7 @@ async def create_room(redis: RedisClient, quiz_id: str, user_id: str, quiz_clien
             owner_id=user_id,
             quiz_id=quiz_id,
             questions=questions,
-            ttl_seconds=ROOM_TTL_SECONDS
+            ttl_seconds=config.ROOM_TTL_SECONDS
         )
 
         if created:

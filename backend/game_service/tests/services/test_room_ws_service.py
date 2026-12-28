@@ -1,6 +1,7 @@
 import pytest
 from fastapi import WebSocketDisconnect
 from unittest.mock import AsyncMock, MagicMock, create_autospec
+from app.exception import RoomExpiredError
 from app.services.redis.redis_client import RedisClient
 from app.services.room_manager import RoomManager
 from app.services.room_ws_service import RoomWebSocketService
@@ -245,6 +246,7 @@ async def test_reconnecting_to_the_lobby_replaces_the_older_connection(service, 
 
     assert session.joined is True
     mock_redis.set_presence.assert_awaited_once_with("room1", "user-1", "new-conn")
+    mock_redis.refresh_room_ttl.assert_awaited_once_with("room1")
     mock_redis.publish_room_message.assert_any_await(
         "room1",
         {"type": "session_replaced", "player_id": "user-1", "connection_id": "new-conn"},
@@ -295,6 +297,24 @@ async def test_handle_connection_flags_closes_caused_by_a_server_restart(
     service.manager.disconnect.assert_awaited_once_with(
         "room1", mock_websocket, is_host=False, server_restart=server_restart
     )
+
+@pytest.mark.asyncio
+async def test_handle_connection_when_the_room_expires_while_joining(service, mock_websocket, mock_redis):
+    mock_redis.retrieve_and_delete_ticket.return_value = WSTicket(
+        player_id="user-1",
+        username="User",
+        user_payload=AccessTokenPayload(sub="user-1"),
+        room_id="room1",
+    )
+    mock_redis.add_player_if_not_exists.side_effect = RoomExpiredError("room1")
+
+    await service.handle_connection(mock_websocket, "room1", "ticket-value")
+
+    mock_websocket.send_json.assert_awaited_with(
+        {"type": "error", "code": "ROOM_NOT_FOUND", "message": "Room not found"}
+    )
+    mock_websocket.close.assert_awaited_once()
+    service.manager.disconnect.assert_awaited_once()
 
 async def _empty_stream():
     return
@@ -385,6 +405,19 @@ async def test_handle_join_after_start_is_rejected(service, mock_redis, mock_web
         "code": "ROOM_ALREADY_STARTED",
         "message": "Room already started"
     })
+
+@pytest.mark.asyncio
+async def test_handle_join_in_a_missing_room_is_rejected(service, mock_redis, mock_websocket):
+    mock_redis.get_room.return_value = None
+    session = RoomSession(player_id="p1", role="player")
+
+    await service._handle_join("room1", session, JoinAction(type="join", name="John"), mock_websocket)
+
+    assert session.joined is False
+    mock_redis.add_player_if_not_exists.assert_not_called()
+    mock_websocket.send_json.assert_called_once_with(
+        {"type": "error", "code": "ROOM_NOT_FOUND", "message": "Room not found"}
+    )
 
 @pytest.mark.asyncio
 async def test_handle_answer_from_guest_not_joined_is_rejected(service, mock_redis, mock_websocket):

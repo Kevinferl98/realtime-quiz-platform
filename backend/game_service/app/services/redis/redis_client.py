@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from app.schemas.multiplayer import Room, RoomAnswer, Question, RoomStatus, EnginePhase
 from app.models.multiplayer import Player, LeaderboardEntry, SaveAnswerResult, ClaimResult, RoomState
-from app.exception import EngineLeaseLostError
+from app.exception import EngineLeaseLostError, RoomExpiredError
 from app.core.config import config
 from my_observability import get_logger
 from app.services.redis.keys import RedisKeys
@@ -15,7 +15,6 @@ logger = get_logger(__name__)
 SCRIPTS_DIR = Path(__file__).parent / "scripts"
 
 INTERNAL_PLAYER_ID = "__room_meta__"
-DEFAULT_ROOM_TTL = 3600
 DEFAULT_LEADERBOARD_LIMIT = 5
 TICKET_TTL_SECONDS = 10
 
@@ -36,6 +35,8 @@ class RedisClient:
         self._finish_room_script = self._load_script("finish_room.lua")
         self._set_presence_script = self._load_script("set_presence.lua")
         self._remove_presence_script = self._load_script("remove_presence.lua")
+        self._save_resume_token_script = self._load_script("save_resume_token.lua")
+        self._refresh_room_ttl_script = self._load_script("refresh_room_ttl.lua")
 
     async def close(self) -> None:
         """Close the Redis client and its owned connection pool."""
@@ -60,7 +61,7 @@ class RedisClient:
             owner_id: str,
             quiz_id: str,
             questions: list[Question],
-            ttl_seconds: int = DEFAULT_ROOM_TTL
+            ttl_seconds: int = config.ROOM_TTL_SECONDS
     ) -> bool:
         result = await self._create_room_script(
             keys=[
@@ -83,6 +84,21 @@ class RedisClient:
 
         return bool(result)
 
+    async def refresh_room_ttl(self, room_id: str) -> bool:
+        """Restarts the expiry of every key of the room. Returns False if the room no longer exists."""
+        result = await self._refresh_room_ttl_script(
+            keys=[
+                RedisKeys.room(room_id),
+                RedisKeys.questions(room_id),
+                RedisKeys.players(room_id),
+                RedisKeys.scores(room_id),
+                RedisKeys.online(room_id),
+                RedisKeys.resume_tokens(room_id),
+            ],
+            args=[config.ROOM_TTL_SECONDS],
+        )
+        return bool(result)
+
     async def get_room(self, room_id: str) -> Room | None:
         data = await self.redis.hgetall(RedisKeys.room(room_id))
         return Room.model_validate(data) if data else None
@@ -92,7 +108,10 @@ class RedisClient:
         return float(val) if val else None
 
     async def try_start_room(self, room_id: str, token: str) -> bool:
-        """Atomically starts the room and gives its engine lease to the token's owner."""
+        """Atomically starts the room and gives its engine lease to the token's owner.
+
+        Raises RoomExpiredError if the room no longer exists.
+        """
         result = await self._start_quiz_script(
             keys=[
                 RedisKeys.room(room_id),
@@ -101,6 +120,7 @@ class RedisClient:
             ],
             args=[token, config.ENGINE_LEASE_MS, room_id],
         )
+        self._ensure_room_exists(room_id, result)
         return bool(result)
 
     async def cancel_room_if_not_started(self, room_id: str, owner_id: str) -> bool:
@@ -128,14 +148,16 @@ class RedisClient:
             room_id: str,
             player: Player,
     ) -> bool:
+        """Adds a player to the roster. Raises RoomExpiredError if the room no longer exists."""
         players_key = RedisKeys.players(room_id)
         scores_key = RedisKeys.scores(room_id)
 
         result = await self._add_player_script(
-            keys=[players_key, scores_key],
+            keys=[players_key, scores_key, RedisKeys.room(room_id)],
             args=[player.player_id, player.name]
         )
 
+        self._ensure_room_exists(room_id, result)
         return result == 1
 
     async def remove_player(self, room_id: str, player_id: str) -> None:
@@ -329,9 +351,18 @@ class RedisClient:
             raise EngineLeaseLostError(room_id)
 
     @staticmethod
-    def _fenced_deadline(room_id: str, result: object) -> float:
+    def _ensure_room_exists(room_id: str, result: object) -> None:
+        """Scripts that write to a room return -1 when it no longer exists."""
         if isinstance(result, int) and result == -1:
-            raise EngineLeaseLostError(room_id)
+            raise RoomExpiredError(room_id)
+
+    @staticmethod
+    def _fenced_deadline(room_id: str, result: object) -> float:
+        if isinstance(result, int):
+            if result == -1:
+                raise EngineLeaseLostError(room_id)
+            if result == -2:
+                raise RoomExpiredError(room_id)
         return float(result)
 
     async def is_player(self, room_id: str, player_id: str) -> bool:
@@ -345,11 +376,15 @@ class RedisClient:
         return await self.redis.hget(RedisKeys.players(room_id), player_id)
 
     async def set_presence(self, room_id: str, player_id: str, connection_id: str) -> str | None:
-        """Makes connection_id the player's current connection. Returns the one it replaced."""
+        """Makes connection_id the player's current connection. Returns the one it replaced.
+
+        Raises RoomExpiredError if the room no longer exists.
+        """
         previous = await self._set_presence_script(
             keys=[RedisKeys.online(room_id), RedisKeys.room(room_id)],
             args=[player_id, connection_id],
         )
+        self._ensure_room_exists(room_id, previous)
         return previous or None
 
     async def remove_presence(self, room_id: str, player_id: str, connection_id: str) -> bool:
@@ -384,12 +419,15 @@ class RedisClient:
         ]
 
     async def save_resume_token(self, room_id: str, token: str, player_id: str) -> None:
-        """Stores a guest's resume token (hashed) so they can reclaim their player after a disconnect."""
-        key = RedisKeys.resume_tokens(room_id)
-        await self.redis.hset(key, self._hash_token(token), player_id)
-        ttl = await self.redis.ttl(RedisKeys.room(room_id))
-        if ttl > 0:
-            await self.redis.expire(key, ttl)
+        """Stores a guest's resume token (hashed) so they can reclaim their player after a disconnect.
+
+        Raises RoomExpiredError if the room no longer exists.
+        """
+        result = await self._save_resume_token_script(
+            keys=[RedisKeys.resume_tokens(room_id), RedisKeys.room(room_id)],
+            args=[self._hash_token(token), player_id],
+        )
+        self._ensure_room_exists(room_id, result)
 
     async def resolve_resume_token(self, room_id: str, token: str) -> str | None:
         return await self.redis.hget(RedisKeys.resume_tokens(room_id), self._hash_token(token))

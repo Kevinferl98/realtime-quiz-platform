@@ -10,7 +10,8 @@ end
 
 redis.call("DEL", KEYS[1])
 
-if ARGV[2] == "1" then
+-- HINCRBY on an expired room would recreate it as a partial hash without a TTL.
+if ARGV[2] == "1" and redis.call("EXISTS", KEYS[2]) == 1 then
     redis.call("HINCRBY", KEYS[2], "engine_failures", 1)
 end
 

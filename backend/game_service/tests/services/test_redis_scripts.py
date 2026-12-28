@@ -1,8 +1,9 @@
 """Runs the Lua scripts against an in-memory Redis (fakeredis + lupa) to check their real behavior."""
 import pytest
 import fakeredis
-from app.exception import EngineLeaseLostError
-from app.models.multiplayer import ClaimResult, SaveAnswerResult
+from app.core.config import config
+from app.exception import EngineLeaseLostError, RoomExpiredError
+from app.models.multiplayer import ClaimResult, Player, SaveAnswerResult
 from app.schemas.multiplayer import EnginePhase, Question, RoomStatus
 from app.services.redis import redis_client as redis_client_module
 from app.services.redis.redis_client import RedisClient
@@ -37,6 +38,22 @@ async def start(client: RedisClient, token: str = TOKEN) -> None:
     await client.redis.hset(RedisKeys.room(ROOM), "status", "STARTED")
     await client.redis.set(RedisKeys.engine(ROOM), token, px=5000)
     await client.redis.sadd(RedisKeys.active_rooms(), ROOM)
+
+
+async def expire_room(client: RedisClient) -> None:
+    """Drops the keys that share the room's TTL, as Redis does when it runs out."""
+    await client.redis.delete(*room_keys())
+
+
+def room_keys() -> list[str]:
+    return [
+        RedisKeys.room(ROOM),
+        RedisKeys.questions(ROOM),
+        RedisKeys.players(ROOM),
+        RedisKeys.scores(ROOM),
+        RedisKeys.online(ROOM),
+        RedisKeys.resume_tokens(ROOM),
+    ]
 
 
 async def test_create_room_initializes_engine_fields(client):
@@ -256,3 +273,83 @@ async def test_all_online_answered_compares_players_not_counts(client):
     await client.redis.hset(RedisKeys.answers(ROOM, 0), "p2", "{}")
 
     assert await client.all_online_answered(ROOM, 0) is True
+
+
+async def test_refresh_room_ttl_restarts_the_expiry_of_every_room_key(client):
+    await client.add_player_if_not_exists(ROOM, Player(player_id="p1", name="John"))
+    await client.set_presence(ROOM, "p1", "c1")
+    await client.save_resume_token(ROOM, "token", "p1")
+    for key in room_keys():
+        assert await client.redis.expire(key, 10)
+
+    assert await client.refresh_room_ttl(ROOM) is True
+
+    for key in room_keys():
+        assert await client.redis.ttl(key) == pytest.approx(config.ROOM_TTL_SECONDS, abs=2)
+
+
+async def test_refresh_room_ttl_of_an_expired_room_creates_nothing(client):
+    await expire_room(client)
+
+    assert await client.refresh_room_ttl(ROOM) is False
+    assert await client.redis.keys("*") == []
+
+
+@pytest.mark.parametrize("write", [
+    lambda c: c.try_start_room(ROOM, TOKEN),
+    lambda c: c.add_player_if_not_exists(ROOM, Player(player_id="p1", name="John")),
+    lambda c: c.set_presence(ROOM, "p1", "c1"),
+    lambda c: c.save_resume_token(ROOM, "token", "p1"),
+    lambda c: c.advance_phase(ROOM, TOKEN, EnginePhase.QUESTION_OPEN, 0, 15),
+    lambda c: c.apply_scores(ROOM, TOKEN, 0, {"p1": 700}, 4),
+], ids=["start", "add_player", "set_presence", "save_resume_token", "advance_phase", "apply_scores"])
+async def test_writing_to_an_expired_room_fails_without_recreating_it(client, write):
+    await start(client)
+    await expire_room(client)
+
+    with pytest.raises(RoomExpiredError):
+        await write(client)
+
+    # Only the lease (which has its own TTL) is left.
+    assert await client.redis.keys("room:*") == [RedisKeys.engine(ROOM)]
+    assert await client.redis.pttl(RedisKeys.engine(ROOM)) > 0
+
+
+async def test_answers_and_final_status_do_not_recreate_an_expired_room(client):
+    await start(client)
+    await expire_room(client)
+
+    assert await client.save_answer(ROOM, 0, "p1", "A") == SaveAnswerResult.ROOM_NOT_FOUND
+    assert await client.get_answers(ROOM, 0) == {}
+    await client.finish_room(ROOM, TOKEN, RoomStatus.ERROR)
+
+    assert await client.redis.keys("*") == []
+
+
+async def test_engine_failure_on_an_expired_room_leaves_its_code_reusable(client):
+    await start(client)
+    await expire_room(client)
+
+    assert await client.release_engine(ROOM, TOKEN, failed=True) is True
+
+    assert await client.redis.keys("room:*") == []
+    assert await client.create_room(ROOM, "owner", "quiz", []) is True
+
+
+async def test_a_lost_lease_takes_precedence_over_an_expired_room(client):
+    await start(client)
+    await expire_room(client)
+
+    with pytest.raises(EngineLeaseLostError):
+        await client.advance_phase(ROOM, OTHER, EnginePhase.QUESTION_OPEN, 0, 15)
+    with pytest.raises(EngineLeaseLostError):
+        await client.apply_scores(ROOM, OTHER, 0, {}, 4)
+
+
+async def test_claim_engine_reports_an_expired_room_to_a_single_replica(client):
+    await start(client)
+    await expire_room(client)
+
+    assert await client.claim_engine(ROOM, TOKEN) == ClaimResult.ABORTED_EXPIRED
+    assert await client.claim_engine(ROOM, OTHER) == ClaimResult.NOT_CLAIMED
+    assert await client.get_active_rooms() == set()

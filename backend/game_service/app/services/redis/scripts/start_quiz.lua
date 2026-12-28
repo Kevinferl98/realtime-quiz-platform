@@ -5,6 +5,12 @@
 -- ARGV[1] = owner token
 -- ARGV[2] = lease duration in milliseconds
 -- ARGV[3] = room_id
+--
+-- Returns 1 = started, 0 = already started or over, -1 = the room no longer exists.
+
+if redis.call("EXISTS", KEYS[1]) == 0 then
+    return -1
+end
 
 if redis.call("HGET", KEYS[1], "status") ~= "CREATED" then
     return 0

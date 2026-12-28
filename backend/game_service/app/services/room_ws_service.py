@@ -1,7 +1,9 @@
 import secrets
 import uuid
+from contextlib import suppress
 from fastapi import WebSocket, WebSocketDisconnect
 from pydantic import ValidationError, TypeAdapter, BaseModel
+from app.exception import RoomExpiredError
 from app.models.multiplayer import Player, SaveAnswerResult
 from app.domain.room_session import RoomSession
 from my_observability import get_logger
@@ -68,6 +70,11 @@ class RoomWebSocketService:
         except ValueError as e:
             logger.warning(f"Rejected WebSocket connection: {e}")
             await websocket.close()
+        except RoomExpiredError as e:
+            logger.warning(f"Closing WebSocket connection: {e}")
+            with suppress(Exception):
+                await self._send_room_not_found(websocket)
+                await websocket.close()
         except WebSocketDisconnect as e:
             # uvicorn closes sockets with 1012 (service restart) when this replica shuts down.
             server_restart = e.code == SERVICE_RESTART_CLOSE_CODE
@@ -112,10 +119,7 @@ class RoomWebSocketService:
         """Evaluates room state requirements and registers the initial session."""
         room = await self.redis.get_room(room_id)
         if not room:
-            await self._send_message(
-                websocket,
-                ErrorMessage(code="ROOM_NOT_FOUND", message="Room not found")
-            )
+            await self._send_room_not_found(websocket)
             await websocket.close()
             raise Exception("Room not found")
 
@@ -201,7 +205,11 @@ class RoomWebSocketService:
 
         # Joining is only allowed in the lobby, like connecting (see _initialize_session).
         room = await self.redis.get_room(room_id)
-        if not room or room.status != RoomStatus.CREATED:
+        if not room:
+            await self._send_room_not_found(websocket)
+            return
+
+        if room.status != RoomStatus.CREATED:
             await self._send_message(
                 websocket,
                 ErrorMessage(code="ROOM_ALREADY_STARTED", message="Room already started")
@@ -389,6 +397,12 @@ class RoomWebSocketService:
 
         await self.redis.publish_room_message(room_id, msg.model_dump())
 
+    async def _send_room_not_found(self, websocket: WebSocket) -> None:
+        await self._send_message(
+            websocket,
+            ErrorMessage(code="ROOM_NOT_FOUND", message="Room not found")
+        )
+
     async def _send_not_joined(self, websocket: WebSocket) -> None:
         await self._send_message(
             websocket,
@@ -414,6 +428,7 @@ class RoomWebSocketService:
     async def _go_online(self, session: RoomSession, room_id: str) -> None:
         """Makes this socket the player's current connection and closes any older one."""
         previous = await self.redis.set_presence(room_id, session.player_id, session.connection_id)
+        await self.redis.refresh_room_ttl(room_id)
         if previous and previous != session.connection_id:
             await self.redis.publish_room_message(
                 room_id,
