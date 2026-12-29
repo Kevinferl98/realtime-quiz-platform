@@ -1,4 +1,4 @@
-import { useEffect, useContext, useState } from "react";
+import { useContext, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AuthContext } from "../auth/AuthContext";
 import { Quiz } from "../types/quiz";
@@ -8,13 +8,6 @@ import { useMyQuizzeList, useDeleteQuiz } from "./queries/useQuizQueries";
 export function useMyQuizzes() {
     const navigate = useNavigate();
     const { keycloak, authenticated } = useContext(AuthContext);
-
-    useEffect(() => {
-        if (!authenticated) {
-            navigate("/");
-            return;
-        }
-    }, [authenticated, navigate]);
 
     const { data, isLoading, isError, error } = useMyQuizzeList(authenticated);
 

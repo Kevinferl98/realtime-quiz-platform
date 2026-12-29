@@ -7,6 +7,7 @@ import { QuestionBox } from "../components/room/QuestionBox";
 import { LeaderboardView } from "../components/room/LeaderboardView";
 import { Confetti } from "../components/room/Confetti";
 import { Button } from "../components/ui/Button";
+import { LoadingBlock } from "../components/ui/Feedback";
 
 export default function RoomPage() {
     const { state, actions } = useRoomLogic();
@@ -18,6 +19,9 @@ export default function RoomPage() {
 
     const renderContent = () => {
         switch (viewState) {
+            case "LOADING":
+                return <LoadingBlock message="Loading…" />;
+
             case "ENTER_NAME":
                 return (
                     <EnterName

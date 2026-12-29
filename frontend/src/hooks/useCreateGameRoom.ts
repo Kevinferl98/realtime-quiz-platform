@@ -10,12 +10,6 @@ export function useCreateGameRoom() {
 
     const [page, setPage] = useState<number>(1);
     const limit = 10;
-    
-    useEffect(() => {
-        if (!authenticated) {
-            keycloak.login();
-        }
-    }, [authenticated, keycloak]);
 
     const { data, isLoading, isError, error } = usePublicQuizzes(page, limit, {
         enabled: authenticated

@@ -5,7 +5,9 @@ import { usePublicQuizzes } from "../hooks/queries/useQuizQueries";
 
 export function useHomePage() {
     const navigate = useNavigate();
-    const { keycloak, authenticated } = useContext(AuthContext);
+    const { keycloak, initialized, authenticated } = useContext(AuthContext);
+    // While Keycloak is still answering we navigate anyway: RequireAuth waits for it.
+    const loggedOut = initialized && !authenticated;
 
     const [roomCode, setRoomCode] = useState<string>("");
     const [page, setPage] = useState<number>(1);
@@ -36,17 +38,17 @@ export function useHomePage() {
         },
 
         createQuiz: () => {
-            if (!authenticated) return keycloak.login();
+            if (loggedOut) return keycloak.login();
             navigate("/create");
         },
 
         generateAI: () => {
-            if (!authenticated) return keycloak.login();
+            if (loggedOut) return keycloak.login();
             navigate("/generate-ai");
         },
 
         createRoom: () => {
-            if (!authenticated) return keycloak.login();
+            if (loggedOut) return keycloak.login();
             navigate("/create-room");
         },
 
@@ -62,6 +64,7 @@ export function useHomePage() {
             roomCode,
             page,
             pages: data?.pages || 1,
+            initialized,
             authenticated,
             username: keycloak.tokenParsed?.preferred_username,
         },

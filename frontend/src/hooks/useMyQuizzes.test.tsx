@@ -5,11 +5,6 @@ import { quizService } from "../services/quizService";
 import { createWrapper } from "../test/providers";
 import { ApiError } from "../api/apiError";
 
-const navigate = vi.hoisted(() => vi.fn());
-vi.mock("react-router-dom", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("react-router-dom")>()),
-    useNavigate: () => navigate,
-}));
 vi.mock("../services/quizService");
 
 const quiz = { quizId: "quiz-1", title: "Maths" };
@@ -28,14 +23,6 @@ beforeEach(() => {
 });
 
 describe("useMyQuizzes", () => {
-    it("redirects home when not authenticated", () => {
-        renderHook(() => useMyQuizzes(), {
-            wrapper: createWrapper({ url: "/my-quizzes", path: "/my-quizzes" }),
-        });
-
-        expect(navigate).toHaveBeenCalledWith("/");
-    });
-
     it("loads the user's quizzes", async () => {
         const { result } = await renderMyQuizzes();
 

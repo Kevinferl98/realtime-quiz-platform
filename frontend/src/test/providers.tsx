@@ -10,18 +10,25 @@ interface WrapperOptions {
     /** Route pattern the hook is rendered under, so useParams works. */
     path?: string;
     authenticated?: boolean;
+    /** Whether Keycloak has already answered. */
+    initialized?: boolean;
+    /** Whether Keycloak failed to answer. */
+    initFailed?: boolean;
 }
 
 /** Wrapper for renderHook: fresh QueryClient, auth context and router. */
-export function createWrapper({ url = "/", path = "/", authenticated = false }: WrapperOptions = {}) {
+export function createWrapper(options: WrapperOptions = {}) {
+    const { url = "/", path = "/" } = options;
     const queryClient = new QueryClient({
         defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
     });
 
     return function Wrapper({ children }: { children: ReactNode }) {
+        // Read on every render, so a test can change the auth state and rerender.
+        const { authenticated = false, initialized = true, initFailed = false } = options;
         return (
             <QueryClientProvider client={queryClient}>
-                <AuthContext.Provider value={{ keycloak, authenticated }}>
+                <AuthContext.Provider value={{ keycloak, initialized, authenticated, initFailed }}>
                     <MemoryRouter initialEntries={[url]}>
                         <Routes>
                             <Route path={path} element={children} />

@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Silent SSO check</title>
+  </head>
+  <body>
+    <!-- Loaded by keycloak-js in a hidden iframe: hands the login result back to the app. -->
+    <script>
+      parent.postMessage(location.href, location.origin);
+    </script>
+  </body>
+</html>
