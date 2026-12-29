@@ -28,7 +28,7 @@ def test_list_personal_quizzes(service, mock_repo):
 def test_create_quiz_generates_uuid(service, mock_repo):
     quiz_data = QuizCreateRequest(
         title="New Quiz",
-        questions=[Question(id="q1", question_text="Question 1", options=["Option 1", "Option 2"], correct_option="A")],
+        questions=[Question(id="q1", question_text="Question 1", options=["Option 1", "Option 2"], correct_option="Option 1")],
     )
 
     fixed_uuid = "12345678-1234-5678-1234-567812345678"
