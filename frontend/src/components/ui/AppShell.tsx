@@ -15,7 +15,7 @@ export function Brand() {
 }
 
 export function AppHeader() {
-    const { keycloak, authenticated } = useContext(AuthContext);
+    const { keycloak, initialized, authenticated } = useContext(AuthContext);
     const username = keycloak.tokenParsed?.preferred_username as string | undefined;
 
     const navClass = ({ isActive }: { isActive: boolean }) => `app-nav__link${isActive ? " active" : ""}`;
@@ -50,7 +50,7 @@ export function AppHeader() {
                             <LogOut size={16} />
                         </Button>
                     </div>
-                ) : (
+                ) : initialized && (
                     <Button variant="primary" size="sm" onClick={() => keycloak.login()}>
                         <LogIn size={16} /> Log in
                     </Button>

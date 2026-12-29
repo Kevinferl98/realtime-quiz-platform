@@ -3,6 +3,7 @@
 export type Role = "host" | "player";
 
 export type RoomViewState = 
+    | "LOADING"
     | "ENTER_NAME"
     | "WAITING"
     | "QUESTION"

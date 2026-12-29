@@ -25,7 +25,13 @@ export const resumeTokenKey = (roomId: string) => `quiz:resume:${roomId}`;
 export function useRoomLogic() {
     const { room_id } = useParams();
     const navigate = useNavigate();
-    const { keycloak, authenticated } = useContext(AuthContext);
+    const { keycloak, initialized, authenticated: keycloakAuthenticated } = useContext(AuthContext);
+
+    // Keycloak may answer after its timeout, when the user has already joined as a guest:
+    // switching identity then would drop them from the game, so a guest stays one.
+    const [joinedAsGuest, setJoinedAsGuest] = useState(false);
+    const authenticated = keycloakAuthenticated && !joinedAsGuest;
+    const tokenParsed = joinedAsGuest ? undefined : keycloak.tokenParsed;
 
     const roomSocketRef = useRef<RoomSocket | null>(null);
 
@@ -60,10 +66,13 @@ export function useRoomLogic() {
     const [redirect, setRedirect] = useState<string | null>(null);
 
     const { mutateAsync: getWSTicket } = useGetWSTicketMutation();
-    const playerId = keycloak.tokenParsed?.sub as string | undefined;
-    const authenticatedUsername = keycloak.tokenParsed?.preferred_username as string | undefined;
+    const playerId = tokenParsed?.sub as string | undefined;
+    const authenticatedUsername = tokenParsed?.preferred_username as string | undefined;
 
     const getViewState = (): RoomViewState => {
+        // Until then we cannot tell a guest from a logged-in player.
+        if (!initialized) return "LOADING";
+
         if (!authenticated && !nameSubmitted) return "ENTER_NAME";
 
         if (question) return "QUESTION";
@@ -395,13 +404,14 @@ export function useRoomLogic() {
     }, [redirect, navigate]);
 
     const handleSubmitName = () => {
-        if (!nameInput.trim() || connectingRef.current || roomSocketRef.current) {
+        if (!initialized || !nameInput.trim() || connectingRef.current || roomSocketRef.current) {
             return;
         }
 
         connectRoom(nameInput.trim()).catch((err) => {
             console.error("Error connecting guest to room:", err);
         });
+        setJoinedAsGuest(true);
         setNameSubmitted(true);
     };
 

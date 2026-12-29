@@ -21,7 +21,7 @@ export default function HomePage() {
               ? <>Welcome back, <strong>{state.username}</strong>. Ready for another round?</>
               : "Build a quiz in minutes, or let AI do it for you, then host a live game and watch the leaderboard move."}
           </p>
-          {!state.authenticated && (
+          {state.initialized && !state.authenticated && (
             <div className="hero__cta">
               <button type="button" className="btn btn--primary btn--lg" onClick={actions.login}>
                 Get started, it's free

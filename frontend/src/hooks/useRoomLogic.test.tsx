@@ -16,9 +16,9 @@ vi.mock("../services/gameService");
 const question = { id: "q1", question_text: "2+2?", options: ["3", "4", "5", "6"] };
 const leaderboard = [{ name: "Anna", score: 900 }];
 
-function renderRoom({ authenticated = false, strict = false } = {}) {
+function renderRoom({ authenticated = false, initialized = true, strict = false } = {}) {
     return renderHook(() => useRoomLogic(), {
-        wrapper: createWrapper({ url: "/room/42", path: "/room/:room_id", authenticated }),
+        wrapper: createWrapper({ url: "/room/42", path: "/room/:room_id", authenticated, initialized }),
         reactStrictMode: strict,
     });
 }
@@ -45,6 +45,19 @@ function view(room: Room) {
 
 beforeEach(() => {
     setKeycloak({ authenticated: false });
+});
+
+describe("before Keycloak has answered", () => {
+    it("neither asks for a name nor lets anyone join as a guest", () => {
+        const room = renderRoom({ initialized: false });
+        expect(view(room)).toBe("LOADING");
+
+        act(() => room.result.current.actions.setNameInput("Anna"));
+        act(() => room.result.current.actions.handleSubmitName());
+
+        expect(view(room)).toBe("LOADING");
+        expect(FakeWebSocket.instances).toHaveLength(0);
+    });
 });
 
 describe("guest joining", () => {
@@ -81,6 +94,26 @@ describe("guest joining", () => {
         act(() => result.current.actions.handleSubmitName());
 
         expect(FakeWebSocket.instances).toHaveLength(1);
+    });
+
+    it("stays a guest when Keycloak answers only after the join", () => {
+        vi.mocked(gameService.getWSTicket).mockResolvedValue({ ticket: "tkt", expires_in: 10 });
+        const auth = { url: "/room/42", path: "/room/:room_id", authenticated: false };
+        const room = renderHook(() => useRoomLogic(), { wrapper: createWrapper(auth) });
+        act(() => room.result.current.actions.setNameInput("Anna"));
+        act(() => room.result.current.actions.handleSubmitName());
+        const ws = FakeWebSocket.last;
+        act(() => ws.open());
+
+        setKeycloak({ authenticated: true, token: "jwt", tokenParsed: { sub: "user-1", preferred_username: "kevin" } });
+        auth.authenticated = true;
+        room.rerender();
+        receive(ws, { type: "role", role: "player", player_id: "guest-1" });
+
+        expect(gameService.getWSTicket).not.toHaveBeenCalled();
+        expect(FakeWebSocket.instances).toHaveLength(1);
+        expect(ws.readyState).toBe(FakeWebSocket.OPEN);
+        expect(ws.sent).toEqual([{ type: "join", name: "Anna" }]);
     });
 });
 
