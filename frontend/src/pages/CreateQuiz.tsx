@@ -28,7 +28,7 @@ export default function CreateQuiz() {
   ) : (
     <span className="status-pending">
       <AlertCircle size={16} />
-      {!state.title.trim() ? "Add a title" : count === 0 ? "Add at least one question" : "Fill in every question and answer"}
+      {state.quizError}
     </span>
   );
 

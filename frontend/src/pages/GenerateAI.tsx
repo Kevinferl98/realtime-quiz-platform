@@ -1,4 +1,4 @@
-import { RotateCcw, Sparkles, Wand2 } from "lucide-react";
+import { AlertCircle, RotateCcw, Sparkles, Wand2 } from "lucide-react";
 import { useGenerateAI } from "../hooks/useGenerateAI";
 import { AppShell } from "../components/ui/AppShell";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -98,7 +98,13 @@ export default function GenerateAI() {
             ))}
           </div>
 
-          <ActionBar status={<span className="status-ok"><Sparkles size={16} /> Review, then save</span>}>
+          <ActionBar
+            status={
+              state.isPreviewValid
+                ? <span className="status-ok"><Sparkles size={16} /> Review, then save</span>
+                : <span className="status-pending"><AlertCircle size={16} /> {state.previewError}</span>
+            }
+          >
             <Button variant="ghost" onClick={actions.cancelPreview}>
               <RotateCcw size={16} /> Start over
             </Button>
