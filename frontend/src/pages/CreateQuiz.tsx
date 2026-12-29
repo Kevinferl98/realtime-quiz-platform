@@ -7,6 +7,7 @@ import { Button } from "../components/ui/Button";
 import { EmptyState } from "../components/ui/Feedback";
 import { QuestionEditor } from "../components/editor/QuestionEditor";
 import { ActionBar } from "../components/editor/ActionBar";
+import { QUIZ_LIMITS } from "../lib/quizValidation";
 
 export default function CreateQuiz() {
   const { state, actions } = useCreateQuiz();
@@ -49,6 +50,7 @@ export default function CreateQuiz() {
             className="input input--lg"
             type="text"
             placeholder="e.g. General Knowledge 2026"
+            maxLength={QUIZ_LIMITS.titleLength}
             value={state.title}
             onChange={(e) => actions.setTitle(e.target.value)}
             autoFocus

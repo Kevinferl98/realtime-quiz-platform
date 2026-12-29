@@ -7,6 +7,7 @@ import { ErrorAlert } from "../components/ui/Feedback";
 import { AIConfigForm } from "../components/generateAI/AIConfigForm";
 import { QuestionEditor } from "../components/editor/QuestionEditor";
 import { ActionBar } from "../components/editor/ActionBar";
+import { QUIZ_LIMITS } from "../lib/quizValidation";
 
 function GeneratingState() {
   return (
@@ -75,6 +76,7 @@ export default function GenerateAI() {
                 id="ai-title"
                 className="input input--lg"
                 type="text"
+                maxLength={QUIZ_LIMITS.titleLength}
                 value={preview.title}
                 onChange={(e) => actions.updateTitle(e.target.value)}
               />

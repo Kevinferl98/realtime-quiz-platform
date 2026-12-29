@@ -144,6 +144,14 @@
   background: var(--success-soft);
 }
 
+.q-option.is-duplicate {
+  border-color: var(--danger);
+}
+
+.q-option.is-duplicate:focus-within {
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 18%, transparent);
+}
+
 .q-option__letter {
   flex-shrink: 0;
   width: 34px;
@@ -221,6 +229,16 @@
 
 .q-option:not(.is-correct):hover .q-option__correct-text {
   display: inline;
+}
+
+.q-editor__error {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--danger-ink);
 }
 
 .add-question {
