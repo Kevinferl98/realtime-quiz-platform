@@ -1,5 +1,12 @@
 import pytest
 from app.exception import DatabaseError, QuizNotFoundError, QuizPermissionError
+from app.schemas import quiz as limits
+
+def make_question(**overrides):
+    return {"id": "q1", "question_text": "Text", "options": ["A", "B"], "correct_option": "A", **overrides}
+
+def make_quiz(**overrides):
+    return {"title": "New Quiz", "questions": [make_question()], **overrides}
 
 def test_list_public_quizzes(client, mock_service):
     mock_service.list_public_quizzes.return_value = ([{"quizId": "1", "title": "Quiz 1"}], 1)
@@ -74,11 +81,95 @@ def test_create_quiz_db_error(client, mock_service):
 
     response = client.post(
         "/quizzes/",
-        json={"title": "Test", "questions": []},
+        json=make_quiz(),
         headers={"Authorization": "Bearer valid_token"}
     )
 
     assert response.status_code == 500
+
+@pytest.mark.parametrize("payload", [
+    pytest.param(make_quiz(title=""), id="empty title"),
+    pytest.param(make_quiz(title="   "), id="blank title"),
+    pytest.param(make_quiz(title="x" * (limits.MAX_TITLE_LENGTH + 1)), id="title too long"),
+    pytest.param(make_quiz(description="x" * (limits.MAX_DESCRIPTION_LENGTH + 1)), id="description too long"),
+    pytest.param(make_quiz(questions=[]), id="no questions"),
+    pytest.param(
+        make_quiz(questions=[make_question(id=f"q{i}") for i in range(limits.MAX_QUESTIONS + 1)]),
+        id="too many questions"
+    ),
+    pytest.param(make_quiz(questions=[make_question(), make_question()]), id="duplicate question ids"),
+    pytest.param(make_quiz(questions=[make_question(), make_question(id=" q1 ")]), id="question ids differing in spaces"),
+    pytest.param(make_quiz(questions=[make_question(id="")]), id="empty question id"),
+    pytest.param(
+        make_quiz(questions=[make_question(id="x" * (limits.MAX_QUESTION_ID_LENGTH + 1))]),
+        id="question id too long"
+    ),
+    pytest.param(make_quiz(questions=[make_question(question_text=" ")]), id="blank question text"),
+    pytest.param(
+        make_quiz(questions=[make_question(question_text="x" * (limits.MAX_QUESTION_LENGTH + 1))]),
+        id="question text too long"
+    ),
+    pytest.param(make_quiz(questions=[make_question(options=[])]), id="no options"),
+    pytest.param(make_quiz(questions=[make_question(options=["A"])]), id="single option"),
+    pytest.param(make_quiz(questions=[make_question(options=list("ABCDEFG"))]), id="too many options"),
+    pytest.param(make_quiz(questions=[make_question(options=["A", " "])]), id="blank option"),
+    pytest.param(
+        make_quiz(questions=[make_question(options=["A", "x" * (limits.MAX_OPTION_LENGTH + 1)])]),
+        id="option too long"
+    ),
+    pytest.param(make_quiz(questions=[make_question(options=["A", "B", "A"])]), id="duplicate options"),
+    pytest.param(make_quiz(questions=[make_question(options=["A", " A "])]), id="options differing in spaces"),
+    pytest.param(make_quiz(questions=[make_question(correct_option="Z")]), id="correct option not listed"),
+    pytest.param(make_quiz(questions=[make_question(correct_option="a")]), id="correct option in another case"),
+])
+def test_create_quiz_rejects_invalid_payload(client, mock_service, payload):
+    response = client.post("/quizzes/", json=payload)
+
+    assert response.status_code == 422
+    mock_service.create_quiz.assert_not_called()
+
+def test_create_quiz_accepts_values_at_the_limits(client, mock_service):
+    mock_service.create_quiz.return_value = "new-uuid"
+    options = [letter * limits.MAX_OPTION_LENGTH for letter in "ABCDEF"]
+    questions = [
+        make_question(
+            id=str(i).zfill(limits.MAX_QUESTION_ID_LENGTH),
+            question_text="x" * limits.MAX_QUESTION_LENGTH,
+            options=options,
+            correct_option=options[-1]
+        )
+        for i in range(limits.MAX_QUESTIONS)
+    ]
+
+    response = client.post("/quizzes/", json=make_quiz(
+        title="x" * limits.MAX_TITLE_LENGTH,
+        description="x" * limits.MAX_DESCRIPTION_LENGTH,
+        questions=questions
+    ))
+
+    assert response.status_code == 201
+
+def test_create_quiz_accepts_options_differing_only_in_case(client, mock_service):
+    mock_service.create_quiz.return_value = "new-uuid"
+
+    response = client.post("/quizzes/", json=make_quiz(
+        questions=[make_question(options=["CO", "Co"], correct_option="Co")]
+    ))
+
+    assert response.status_code == 201
+
+def test_create_quiz_strips_surrounding_whitespace(client, mock_service):
+    mock_service.create_quiz.return_value = "new-uuid"
+
+    response = client.post("/quizzes/", json=make_quiz(
+        title="  New Quiz ",
+        questions=[make_question(question_text=" Text ", options=[" A", "B "], correct_option="A ")]
+    ))
+
+    assert response.status_code == 201
+    quiz = mock_service.create_quiz.call_args.kwargs["quiz_data"]
+    assert quiz.title == "New Quiz"
+    assert quiz.questions[0].model_dump() == make_question()
 
 def test_delete_quiz_success(client, mock_service):
     mock_service.get_quiz_by_id.return_value = {

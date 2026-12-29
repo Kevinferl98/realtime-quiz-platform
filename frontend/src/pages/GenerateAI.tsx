@@ -1,4 +1,4 @@
-import { RotateCcw, Sparkles, Wand2 } from "lucide-react";
+import { AlertCircle, RotateCcw, Sparkles, Wand2 } from "lucide-react";
 import { useGenerateAI } from "../hooks/useGenerateAI";
 import { AppShell } from "../components/ui/AppShell";
 import { PageHeader } from "../components/ui/PageHeader";
@@ -7,6 +7,7 @@ import { ErrorAlert } from "../components/ui/Feedback";
 import { AIConfigForm } from "../components/generateAI/AIConfigForm";
 import { QuestionEditor } from "../components/editor/QuestionEditor";
 import { ActionBar } from "../components/editor/ActionBar";
+import { QUIZ_LIMITS } from "../lib/quizValidation";
 
 function GeneratingState() {
   return (
@@ -75,6 +76,7 @@ export default function GenerateAI() {
                 id="ai-title"
                 className="input input--lg"
                 type="text"
+                maxLength={QUIZ_LIMITS.titleLength}
                 value={preview.title}
                 onChange={(e) => actions.updateTitle(e.target.value)}
               />
@@ -98,7 +100,13 @@ export default function GenerateAI() {
             ))}
           </div>
 
-          <ActionBar status={<span className="status-ok"><Sparkles size={16} /> Review, then save</span>}>
+          <ActionBar
+            status={
+              state.isPreviewValid
+                ? <span className="status-ok"><Sparkles size={16} /> Review, then save</span>
+                : <span className="status-pending"><AlertCircle size={16} /> {state.previewError}</span>
+            }
+          >
             <Button variant="ghost" onClick={actions.cancelPreview}>
               <RotateCcw size={16} /> Start over
             </Button>

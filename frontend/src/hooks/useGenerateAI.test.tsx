@@ -105,13 +105,25 @@ describe("useGenerateAI save", () => {
         ["a blank title", (a: ReturnType<typeof useGenerateAI>["actions"]) => a.updateTitle(" ")],
         ["a blank option", (a: ReturnType<typeof useGenerateAI>["actions"]) => a.updateOption(0, 0, "")],
         ["a blank question", (a: ReturnType<typeof useGenerateAI>["actions"]) => a.updateQuestionText(0, "")],
+        ["duplicate options", (a: ReturnType<typeof useGenerateAI>["actions"]) => a.updateOption(0, 0, "Jupiter")],
     ])("refuses to save with %s", async (_label, breakIt) => {
         const { result } = await renderWithPreview();
 
         act(() => breakIt(result.current.actions));
+        expect(result.current.state.isPreviewValid).toBe(false);
         act(() => void result.current.actions.saveQuiz());
 
         expect(window.alert).toHaveBeenCalled();
+        expect(quizService.createQuiz).not.toHaveBeenCalled();
+    });
+
+    it("refuses to save a generated quiz without questions", async () => {
+        vi.mocked(aiService.generateQuiz).mockResolvedValue({ ...generated(), questions: [] });
+        const { result } = await renderWithPreview();
+
+        act(() => void result.current.actions.saveQuiz());
+
+        expect(result.current.state.isPreviewValid).toBe(false);
         expect(quizService.createQuiz).not.toHaveBeenCalled();
     });
 

@@ -51,6 +51,7 @@ describe("useCreateQuiz validation", () => {
         ["a blank title", (r: ReturnType<typeof renderCreateQuiz>["result"]) => r.current.actions.setTitle("   ")],
         ["a blank question", (r: ReturnType<typeof renderCreateQuiz>["result"]) => r.current.actions.updateQuestionText(0, " ")],
         ["a blank option", (r: ReturnType<typeof renderCreateQuiz>["result"]) => r.current.actions.updateOption(0, 3, "")],
+        ["duplicate options", (r: ReturnType<typeof renderCreateQuiz>["result"]) => r.current.actions.updateOption(0, 3, "Rome ")],
     ])("is invalid with %s", (_label, breakIt) => {
         const { result } = renderCreateQuiz();
         fillValidQuiz(result);
@@ -68,6 +69,18 @@ describe("useCreateQuiz submit", () => {
         act(() => result.current.actions.submit());
 
         expect(window.alert).toHaveBeenCalled();
+        expect(quizService.createQuiz).not.toHaveBeenCalled();
+    });
+
+    it("explains why a quiz with duplicate options is not sent", () => {
+        const { result } = renderCreateQuiz();
+        fillValidQuiz(result);
+        act(() => result.current.actions.updateOption(0, 3, "Rome"));
+
+        act(() => result.current.actions.submit());
+
+        expect(window.alert).toHaveBeenCalledWith(result.current.state.quizError);
+        expect(result.current.state.quizError).toMatch(/question 1: answers must be different/i);
         expect(quizService.createQuiz).not.toHaveBeenCalled();
     });
 

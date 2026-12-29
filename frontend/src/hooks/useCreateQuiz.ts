@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { QuizFormQuestion } from "../types/quiz";
+import { getQuizError } from "../lib/quizValidation";
 import { useCreateQuizMutation } from "./queries/useQuizQueries";
 
 export function useCreateQuiz() {
@@ -10,6 +11,9 @@ export function useCreateQuiz() {
     const [questions, setQuestions] = useState<QuizFormQuestion[]>([]);
 
     const createQuizMutation = useCreateQuizMutation();
+
+    // What still has to be fixed before the quiz can be published, if anything.
+    const quizError = getQuizError(title, questions);
 
     const updateQuestion = (index: number, update: (question: QuizFormQuestion) => QuizFormQuestion) => {
         setQuestions((prev) => prev.map((q, i) => (i === index ? update(q) : q)));
@@ -43,8 +47,8 @@ export function useCreateQuiz() {
         goHome: () => navigate("/"),
 
         submit: () => {
-            if (!isValidQuiz(title, questions)) {
-                alert("Plaese fill in the quiz title and all question fields.");
+            if (quizError) {
+                alert(quizError);
                 return;
             }
 
@@ -70,26 +74,13 @@ export function useCreateQuiz() {
         }
     };
 
-    const isValid = isValidQuiz(title, questions);
-
     return {
         state: {
             title,
             questions,
-            isValid
+            quizError,
+            isValid: quizError === null
         },
         actions
     };
-}
-
-function isValidQuiz(title: string, questions: QuizFormQuestion[]): boolean {
-    if (!title.trim()) return false;
-    if (questions.length === 0) return false;
-
-    for (const q of questions) {
-        if (!q.text.trim()) return false;
-        if (q.options.some((opt) => !opt.trim())) return false;
-    }
-
-    return true;
 }

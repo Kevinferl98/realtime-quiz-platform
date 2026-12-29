@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { GenerateQuizQuestionResponse, GenerateQuizResponse } from "../types/ai";
 import { useGenerateAIQuiz } from "./queries/useAIQueries";
 import { useCreateQuizMutation } from "./queries/useQuizQueries";
+import { getQuizError } from "../lib/quizValidation";
 
 export function useGenerateAI() {
     const navigate = useNavigate();
@@ -17,6 +18,12 @@ export function useGenerateAI() {
 
     const generateMutation = useGenerateAIQuiz();
     const createQuizMutation = useCreateQuizMutation();
+
+    // What still has to be fixed before the preview can be saved, if anything.
+    const previewError = previewQuiz && getQuizError(
+        previewQuiz.title,
+        previewQuiz.questions.map((q) => ({ text: q.question_text, options: q.options }))
+    );
 
     const updatePreviewQuestion = (
         index: number,
@@ -88,16 +95,11 @@ export function useGenerateAI() {
         goHome: () => navigate("/"),
 
         saveQuiz: async () => {
-            if (!previewQuiz || !previewQuiz.title.trim()) {
-                alert("Plase make sure the quiz has a title.");
-                return;
-            }
+            if (!previewQuiz) return;
 
-            for (const q of previewQuiz.questions) {
-                if (!q.question_text.trim() || q.options.some(opt => !opt.trim())) {
-                    alert("All questions and options must be filled before saving.");
-                    return;
-                }
+            if (previewError) {
+                alert(previewError);
+                return;
             }
 
             const formattedQuestions = previewQuiz.questions.map((q, i) => ({
@@ -121,7 +123,6 @@ export function useGenerateAI() {
         }
     };
 
-    const isPreviewValid = !!previewQuiz && previewQuiz.title.trim().length > 0;
     const loading = generateMutation.isPending || createQuizMutation.isPending;
     const error = validationError || (generateMutation.isError ? (generateMutation.error as Error).message : null);
 
@@ -134,7 +135,8 @@ export function useGenerateAI() {
             loading,
             error,
             previewQuiz,
-            isPreviewValid
+            previewError,
+            isPreviewValid: previewQuiz !== null && previewError === null
         },
         actions
     };
