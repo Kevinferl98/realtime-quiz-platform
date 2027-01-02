@@ -5,6 +5,9 @@ from my_observability import get_logger
 
 logger = get_logger(__name__)
 
+# How long a client may take to accept a message before it is considered stale.
+SOCKET_SEND_TIMEOUT_SECONDS = 2.0
+
 class ConnectionManager:
     """Manages active WebSocket connections grouped by room IDs."""
     def __init__(self):
@@ -29,7 +32,7 @@ class ConnectionManager:
         self,
         room_id: str,
         message: dict,
-        timeout_seconds: float = 2.0
+        timeout_seconds: float = SOCKET_SEND_TIMEOUT_SECONDS
     ) -> List[WebSocket]:
         """
         Broadcast a JSON message concurrently to all active web sockets in a room.

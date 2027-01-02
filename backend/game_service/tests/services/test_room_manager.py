@@ -1,8 +1,9 @@
 import asyncio
 import pytest
-from unittest.mock import AsyncMock, MagicMock, create_autospec
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 from fastapi import WebSocket
 from app.exception import RoomExpiredError
+from app.services import room_manager as room_manager_module
 from app.services.connection_manager import ConnectionManager
 from app.services.redis.redis_client import RedisClient
 from app.services.room_manager import RoomManager
@@ -266,6 +267,31 @@ async def test_session_replaced_closes_only_the_older_local_sockets(room_manager
     new_ws.close.assert_not_awaited()
     other_ws.close.assert_not_awaited()
     room_manager._connection_manager.broadcast_to_room.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_session_replaced_does_not_wait_for_a_blocked_socket(room_manager):
+    async def never_sent(_):
+        await asyncio.Event().wait()
+
+    blocked_ws, old_ws = (MagicMock(spec=WebSocket) for _ in range(2))
+    blocked_ws.send_json = AsyncMock(side_effect=never_sent)
+    await room_manager.register_player_ws(blocked_ws, "room_1", "p1", "oldest")
+    await room_manager.register_player_ws(old_ws, "room_1", "p1", "old")
+
+    with (
+        patch.object(room_manager_module, "SOCKET_SEND_TIMEOUT_SECONDS", 0.01),
+        patch.object(room_manager_module, "logger") as logger,
+    ):
+        await asyncio.wait_for(
+            room_manager._handle_inbound_pubsub_msg(
+                "room_1",
+                {"type": "session_replaced", "player_id": "p1", "connection_id": "new"},
+            ),
+            timeout=1,
+        )
+
+    old_ws.close.assert_awaited_once()
+    logger.warning.assert_called_once()
 
 @pytest.mark.asyncio
 async def test_invalid_session_replaced_payload_is_ignored(room_manager):
