@@ -8,6 +8,7 @@ from app.exception import RoomExpiredError
 from app.services.redis.redis_client import RedisClient
 from app.services.connection_manager import ConnectionManager, SOCKET_SEND_TIMEOUT_SECONDS
 from app.services.engine_supervisor import EngineSupervisor, ROOM_EXPIRED_MESSAGE
+from app.services.room_dispatcher import RoomDispatcher
 from my_observability import get_logger
 from app.schemas.multiplayer import RoomStatus
 from app.schemas.websocket_messages import (
@@ -36,6 +37,7 @@ class RoomManager:
         self._sockets: Dict[WebSocket, SocketSession] = {}
         self._answer_events: Dict[str, asyncio.Event] = {}
         self._engines = EngineSupervisor(redis_client, self._answer_events)
+        self._dispatcher = RoomDispatcher(self._handle_inbound_pubsub_msg)
 
         self._subscribe_task: Optional[asyncio.Task] = None
 
@@ -52,6 +54,7 @@ class RoomManager:
             self._subscribe_task.cancel()
             with suppress(asyncio.CancelledError):
                 await self._subscribe_task
+        await self._dispatcher.stop()
 
         # Release engine leases without ending the games: another replica resumes them.
         await self._engines.stop()
@@ -139,8 +142,12 @@ class RoomManager:
         self._engines.launch(room_id, token)
 
     async def _listen_redis_pubsub(self) -> None:
-        """Mounts the primary cross-instance message router subscription broker."""
-        await self._redis.subscribe_rooms(self._handle_inbound_pubsub_msg)
+        """Mounts the primary cross-instance message router subscription broker.
+
+        One subscription serves every room, so it only queues the messages: waiting for
+        one to be handled would delay all the other rooms.
+        """
+        await self._redis.subscribe_rooms(self._dispatcher.dispatch)
 
     async def _handle_inbound_pubsub_msg(self, room_id: str, message: dict) -> None:
         """Processes cross-process notifications and dispatches payloads to local WebSockets."""
